@@ -1,0 +1,19 @@
+[package]
+name = "assessio"
+version = "0.1.0"
+entrypoint = "lib.typ"
+authors = ["Mike Barkmin <mike@barkmin.eu>"]
+license = "MIT"
+description = "A library for creating and grading assessments in Typst."
+repository = "https://github.com/openpatch/typst-assessio"
+exclude = [
+  "extra",
+  "extra/**",
+  "examples",
+  "examples/**",
+  ".github",
+  ".github/*",
+  ".gitignore",
+  "*.pdf",
+  "**/*.pdf"
+]
