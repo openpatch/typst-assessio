@@ -101,7 +101,7 @@
       #v(0.5em)
       #line(length: 100%, stroke: (dash: "dotted"))
     ],
-    de: points => [Sachlich richtige Loesungsalternative zur Modellloesung (#points):
+    de: points => [Sachlich richtige Lösungsalternative zur Modellloesung (#points):
       #v(0.5em)
       #line(length: 100%, stroke: (dash: "dotted"))
       #v(0.5em)
@@ -114,7 +114,7 @@
   ),
   criterion_header: (
     en: "Criterion: The student ...",
-    de: "Anforderung: Der Pruefling ...",
+    de: "Anforderung: Der Prüfling ...",
   ),
   points_header: (
     en: "Pts.",
@@ -150,7 +150,7 @@
   ),
   counted_tasks_note: (
     en: (counted, total, max) => [Only #counted of #total tasks count, max. #max pts.],
-    de: (counted, total, max) => [Es zaehlen #counted von #total Aufgaben, max. #max Pkt.],
+    de: (counted, total, max) => [Es zählen #counted von #total Aufgaben, max. #max Pkt.],
   ),
   counted_score_note: (
     en: (counted, total) => [Enter the score for the counted tasks (#counted of #total):],
@@ -158,11 +158,15 @@
   ),
   additional_expectations_title: (
     en: "Additional expectations",
-    de: "Zusaetzliche Erwartungen",
+    de: "Zusätzliche Erwartungen",
   ),
   expectation_header: (
     en: "Expectation",
     de: "Erwartung",
+  ),
+  label_header: (
+    en: "AFB",
+    de: "AFB",
   ),
   total_additional_label: (
     en: "Total additional",
@@ -204,6 +208,13 @@
 
 #let resolve-assessio-labels(lang, region, custom-map: (:)) = {
   let map = _merge-dictionaries(assessio-i18n-map, custom-map)
+  let label-header-map = if "label_header" in map {
+    map.label_header
+  } else if "afb_header" in map {
+    map.afb_header
+  } else {
+    (en: "AFB", de: "AFB")
+  }
 
   (
     task_group: _resolve-i18n(map.task_group, lang, region),
@@ -225,6 +236,7 @@
     counted_score_note: _resolve-i18n(map.counted_score_note, lang, region),
     additional_expectations_title: _resolve-i18n(map.additional_expectations_title, lang, region),
     expectation_header: _resolve-i18n(map.expectation_header, lang, region),
+    label_header: _resolve-i18n(label-header-map, lang, region),
     total_additional_label: _resolve-i18n(map.total_additional_label, lang, region),
     grand_total_label: _resolve-i18n(map.grand_total_label, lang, region),
     final_grade_label: _resolve-i18n(map.final_grade_label, lang, region),

@@ -2,7 +2,7 @@
 
 `assessio` is a Typst library for building assessments with reusable task definitions, rubric tables, grade tables, and per-student output.
 
-The repository also includes an additional optional Python helper script in `extra/assessio-cli` for convenience. The script is not required to use `lib.typ`, but it can generate an ODS grading sheet and compile per-student rubric PDFs.
+The repository also includes an optional helper app in `extra/assessio`. It is not required to use `lib.typ`, but it can generate an ODS grading sheet and compile per-student rubric PDFs. If you prefer a single executable over the Python script, `bash extra/build-assessio` builds a standalone binary in `extra/dist/assessio`.
 
 ## What the library does
 
@@ -17,22 +17,24 @@ With `assessio`, you can:
 
 ## Importing the library
 
-Inside this repository:
+From a Typst project:
 
 ```typst
-#import "lib.typ": *
+#import "@preview/assessio:0.1.0": *
 ```
 
 For a narrower import:
 
 ```typst
-#import "lib.typ": task, subtask, expectation, show-rubric
+#import "@preview/assessio:0.1.0": task, subtask, expectation, show-rubric
 ```
+
+Inside this repository, the bundled examples keep using relative imports such as `#import "../lib.typ": *`.
 
 ## Quick start
 
 ```typst
-#import "lib.typ": *
+#import "@preview/assessio:0.1.0": *
 
 #task-group("A", label: "Algebra")
 #elective-group("G", label: "Geometry choices", counted-tasks: 1)
@@ -82,12 +84,12 @@ typst compile --root . examples/basic.typ
 
 `assessio` defaults to English, but it also supports built-in German text and custom language maps.
 
-The localization helpers live in `i18n.typ` and are re-exported through `lib.typ`, so you can keep importing from `lib.typ` in normal use.
+The localization helpers live in `i18n.typ` and are re-exported through the package entrypoint, so normal usage can keep importing from `assessio`.
 
 Use `set-language(...)` near the top of your document, before defining tasks and rendering output:
 
 ```typst
-#import "lib.typ": *
+#import "@preview/assessio:0.1.0": *
 
 #set-language(lang: "de")
 ```
@@ -164,6 +166,7 @@ The most important translation keys are:
 - `counted_score_note`
 - `additional_expectations_title`
 - `expectation_header`
+- `label_header`
 - `total_additional_label`
 - `grand_total_label`
 - `final_grade_label`
@@ -239,6 +242,7 @@ Descriptions are passed as trailing content arguments:
 | `set-language(lang: "en", region: none)` | Convenience wrapper for `#set text(lang: ..., region: ...)`. |
 | `set-i18n-map(map)` | Merge custom translations into the built-in `assessio-i18n-map`. |
 | `reset-i18n-map()` | Clear custom translation overrides added with `set-i18n-map()`. |
+| `reset-assessment-state()` | Clear collected tasks, expectations, groups, and render state before defining a new assessment in the same document. |
 | `task-group(id, label: none)` | Register a group for regular tasks. |
 | `elective-group(id, label: none, counted-tasks: 1)` | Register a group for elective tasks and define how many tasks count. |
 | `task(number, group: none, body)` | Define a regular task block. |
@@ -250,16 +254,17 @@ Notes:
 - `group:` links a task to a previously declared group id.
 - `label:` changes the heading shown in the rubric.
 - `subtask` affects both layout and automatic expectation context.
+- Call `reset-assessment-state()` before starting a second independent assessment in the same Typst document.
 
 ### Expectations and point summaries
 
 | Function | Purpose |
 | --- | --- |
-| `expectation(task: auto, part: auto, group: auto, points: 0, description)` | Add a rubric row for a regular task. |
+| `expectation(task: auto, part: auto, group: auto, points: 0, label: none, description)` | Add a rubric row for a regular task. |
 | `alternative-expectation(group: none, task: none)` | Add a zero-point row for an alternative correct solution. |
-| `elective-expectation(group: auto, task: auto, part: auto, points: 0, description)` | Add a rubric row for an elective task. |
+| `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, description)` | Add a rubric row for an elective task. |
 | `elective-alternative-expectation(group: none, task: none)` | Add an alternative-solution row for elective tasks. |
-| `additional-expectation(points: 0, description)` | Add a rubric row outside any task. |
+| `additional-expectation(points: 0, label: none, description)` | Add a rubric row outside any task. |
 | `show-points(group: none, task: none, part: none)` | Show a point summary for matching regular expectations. |
 | `elective-show-points(group: none, task: none, part: none)` | Show a point summary for matching elective expectations. |
 
@@ -267,19 +272,23 @@ Notes:
 
 - `task: auto`, `part: auto`, and `group: auto` mean "inherit from the current context".
 - You can still pass `task:`, `part:`, or `group:` explicitly when defining expectations outside a task body.
+- `label:` adds an optional rubric category column value such as `AFB I`, `AFB II`, or `AFB III`.
 - `show-points` and `elective-show-points` sum the matching top-level parts and display them inline, such as `(2 + 3 pts.)`.
 
 ### Rendering
 
 | Function | Purpose |
 | --- | --- |
-| `show-rubric(student-name: none, scores: none)` | Render the collected rubric tables and totals. |
+| `show-rubric(student-name: none, scores: none, mode: "points")` | Render the collected rubric tables and totals. |
 | `show-grade-table(grading-system: "grades", scale: none)` | Render a grade distribution table from the current maximum score. |
 | `show-final-grade-signature(student-name: none, grade: none)` | Render a final grade field and signature line. |
 
 Notes:
 
 - Call the rendering functions after defining all tasks and expectations.
+- `show-rubric(mode: "points")` keeps the current points-based layout.
+- `show-rubric(mode: "label")` shows only the expectation label column and hides points, score, and sum rows.
+- `show-rubric(mode: "all")` shows both `AFB` and points columns.
 - `grading-system: "grades"` uses `standard-grade-scale`.
 - `grading-system: "points"` uses `standard-grade-points-scale`.
 - Pass `scale:` to override the default thresholds.
@@ -289,13 +298,16 @@ Notes:
 | Function | Purpose |
 | --- | --- |
 | `load-students(csv-file)` | Load a tab-separated student list. |
-| `generate-with-all-rubrics(csv-file, assessment-content, grading-system: "grades", scale: none, scores-file: none)` | Render the assessment content once, then generate rubric pages for all students. |
+| `generate-rubrics-from-state(csv-file, grading-system: "grades", scale: none, scores-file: none)` | Generate rubric pages for all students from the assessment data already collected in the current document. |
+| `generate-with-all-rubrics(csv-file, assessment-content, grading-system: "grades", scale: none, scores-file: none)` | Reset the collected assessment state, render the assessment content once, then generate rubric pages for all students. |
 
 `generate-with-all-rubrics` expects:
 
 1. a tab-separated student file,
 2. Typst content that defines the assessment,
 3. optionally, a JSON file with per-student scores and grades.
+
+If you already rendered or included the assessment content elsewhere in the same document and only want the student-specific rubric pages, use `generate-rubrics-from-state(...)` instead.
 
 ### Built-in grade scales
 
@@ -442,12 +454,13 @@ Example:
 3. Add expectations and point summaries.
 4. Render `show-rubric()` and `show-grade-table()` for a blank master version, or call `generate-with-all-rubrics(...)` for per-student output.
 
-## Optional Python helper
+## Optional helper CLI
 
-For convenience, the repository contains `extra/assessio-cli`, an optional Python script that works with `assessio` documents.
+For convenience, the repository contains `extra/assessio`, an optional desktop-and-CLI helper for `assessio` documents.
 
 It can:
 
+- open a desktop GUI for the common grading workflows,
 - generate an ODS grading sheet from a Typst file,
 - read that ODS file back,
 - compile a single PDF with all student-specific rubrics.
@@ -455,18 +468,40 @@ It can:
 Typical usage:
 
 ```sh
-python3 extra/assessio-cli generate examples/basic.typ students.tsv
-python3 extra/assessio-cli apply examples/basic.typ examples/basic_grading.ods
+python3 -m pip install -r extra/requirements-cli.txt
+python3 extra/assessio
+python3 extra/assessio generate examples/basic.typ examples/students.tsv
+python3 extra/assessio apply examples/basic.typ examples/basic_grading.ods
 ```
 
-The helper expects:
+To build a standalone single-file executable:
+
+```sh
+bash extra/build-assessio
+extra/dist/assessio
+extra/dist/assessio generate examples/basic.typ examples/students.tsv
+extra/dist/assessio apply examples/basic.typ examples/basic_grading.ods
+```
+
+When started without arguments, the helper opens the GUI by default. The `generate` and `apply` subcommands still work from the terminal, and you can also open the GUI explicitly with `python3 extra/assessio gui`.
+
+The Python script expects:
 
 - `typst`,
 - Python 3,
-- the Python packages `click` and `odfpy`,
-- optionally `fzf` when you want interactive file selection.
+- the pinned runtime dependencies from `extra/requirements-cli.txt`,
+- a graphical environment for the default GUI mode,
+- optionally `fzf` when you want interactive file selection in the terminal commands.
 
-The helper is a convenience layer around `lib.typ`. You can use the Typst library on its own without this script.
+The binary build additionally expects `python3 -m venv` support and installs the pinned build dependencies from `extra/requirements-cli-build.txt` into a temporary virtual environment before packaging the executable with PyInstaller.
+
+GitHub Actions builds and tests standalone binaries on every push and pull request, and the release workflow uploads `assessio-linux-x86_64`, `assessio-macos-*`, and `assessio-windows-x86_64.exe` plus matching checksums to published GitHub Releases.
+
+When a GitHub release is published, the release workflow also updates the preview import version in `README.md`, bumps `typst.toml`, and prepends the release notes to `CHANGELOG.md`.
+
+Both the Python script and the built binary resolve the Typst project root from the selected document, so you can run them from outside the project directory. In headless environments, call the `generate` or `apply` subcommands directly instead of relying on the default GUI launch.
+
+The helper is a convenience layer around `lib.typ`. You can use the Typst library on its own without this CLI.
 
 ## Included example
 

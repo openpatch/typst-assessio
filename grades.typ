@@ -60,3 +60,8 @@
     ),
   ),
 )
+
+#let standard-grade-points-scale = scales.default.points
+#let standard-grade-scale = scales.default.grades
+#let german-grade-points-scale = scales.germany.nrw.points
+#let german-grade-scale = scales.germany.nrw.grades

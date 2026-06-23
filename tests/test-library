@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/.." && pwd)"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/assessio-library-test-XXXXXX")"
+
+cleanup() {
+  rm -rf "$tmp_dir"
+}
+
+trap cleanup EXIT
+
+typst compile --root "$repo_root" "$repo_root/examples/basic.typ" "$tmp_dir/basic.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/localize.typ" "$tmp_dir/localize.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/custom-lang.typ" "$tmp_dir/custom.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-points.typ" "$tmp_dir/rubric-mode-points.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-label.typ" "$tmp_dir/rubric-mode-label.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-all.typ" "$tmp_dir/rubric-mode-all.pdf"
+
+pdftotext "$tmp_dir/rubric-mode-points.pdf" "$tmp_dir/rubric-mode-points.txt"
+pdftotext "$tmp_dir/rubric-mode-label.pdf" "$tmp_dir/rubric-mode-label.txt"
+pdftotext "$tmp_dir/rubric-mode-all.pdf" "$tmp_dir/rubric-mode-all.txt"
+
+score_entries="$(typst eval --root "$repo_root" 'query(<assessio-score-entries>).first().value' --in "$repo_root/examples/basic.typ")"
+grade_scale="$(typst eval --root "$repo_root" 'query(<assessio-grade-scale>).first().value' --in "$repo_root/examples/basic.typ")"
+grade_config="$(typst eval --root "$repo_root" 'query(<assessio-grade-config>).first().value' --in "$repo_root/examples/basic.typ")"
+
+reset_test="$tmp_dir/reset.typ"
+cat >"$reset_test" <<EOF
+#import "$repo_root/lib.typ": *
+#task(1)[A #expectation(points: 1, [x])]
+#show-rubric()
+#pagebreak()
+#reset-assessment-state()
+#task(2)[B #expectation(points: 1, [y])]
+#show-rubric()
+EOF
+
+reset_entries="$(typst eval --root / 'query(<assessio-score-entries>).map(it => it.value)' --in "$reset_test")"
+
+scale_test="$tmp_dir/scale.typ"
+cat >"$scale_test" <<EOF
+#import "$repo_root/lib.typ": *
+#show-grade-table(scale: standard-grade-scale)
+EOF
+
+typst compile --root / "$scale_test" "$tmp_dir/scale.pdf"
+
+SCORE_ENTRIES="$score_entries" \
+GRADE_SCALE="$grade_scale" \
+GRADE_CONFIG="$grade_config" \
+RESET_ENTRIES="$reset_entries" \
+RUBRIC_MODE_POINTS_TEXT_PATH="$tmp_dir/rubric-mode-points.txt" \
+RUBRIC_MODE_LABEL_TEXT_PATH="$tmp_dir/rubric-mode-label.txt" \
+RUBRIC_MODE_ALL_TEXT_PATH="$tmp_dir/rubric-mode-all.txt" \
+python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+score_entries = json.loads(os.environ["SCORE_ENTRIES"])
+expected_keys = ["1", "2a", "2b", "elective_3", "elective_4", "additional"]
+assert [entry["key"] for entry in score_entries] == expected_keys, score_entries
+
+grade_scale = json.loads(os.environ["GRADE_SCALE"])
+assert len(grade_scale) == 6, grade_scale
+assert grade_scale[0]["grade"] == "very good", grade_scale
+
+grade_config = json.loads(os.environ["GRADE_CONFIG"])
+assert grade_config["grading_system"] == "grades", grade_config
+assert grade_config["scale"][0]["grade"] == "very good", grade_config
+
+reset_entries = json.loads(os.environ["RESET_ENTRIES"])
+assert reset_entries == [
+    [{"key": "1", "points": 1}],
+    [{"key": "2", "points": 1}],
+], reset_entries
+
+points_text = Path(os.environ["RUBRIC_MODE_POINTS_TEXT_PATH"]).read_text(encoding="utf-8")
+assert "AFB" not in points_text, points_text
+assert "Pts." in points_text, points_text
+
+label_text = Path(os.environ["RUBRIC_MODE_LABEL_TEXT_PATH"]).read_text(encoding="utf-8")
+assert "AFB" in label_text, label_text
+assert "Pts." not in label_text, label_text
+assert "Score" not in label_text, label_text
+assert "Total Task 1" not in label_text, label_text
+assert "Grand total" not in label_text, label_text
+assert "II" in label_text, label_text
+
+all_text = Path(os.environ["RUBRIC_MODE_ALL_TEXT_PATH"]).read_text(encoding="utf-8")
+assert "AFB" in all_text, all_text
+assert "Pts." in all_text, all_text
+assert "III" in all_text, all_text
+PY

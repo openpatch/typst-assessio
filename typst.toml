@@ -7,12 +7,16 @@ license = "MIT"
 description = "A library for creating and grading assessments in Typst."
 repository = "https://github.com/openpatch/typst-assessio"
 exclude = [
+  "scripts",
+  "scripts/**",
+  "tests",
+  "tests/**",
   "extra",
   "extra/**",
   "examples",
   "examples/**",
   ".github",
-  ".github/*",
+  ".github/**",
   ".gitignore",
   "*.pdf",
   "**/*.pdf"

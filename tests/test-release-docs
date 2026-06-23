@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/.." && pwd)"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/assessio-release-docs-test-XXXXXX")"
+
+cleanup() {
+  rm -rf "$tmp_dir"
+}
+
+trap cleanup EXIT
+
+cp "$repo_root/README.md" "$tmp_dir/README.md"
+cp "$repo_root/CHANGELOG.md" "$tmp_dir/CHANGELOG.md"
+cp "$repo_root/typst.toml" "$tmp_dir/typst.toml"
+
+RELEASE_TAG="v9.9.9" \
+RELEASE_NAME="Test Release" \
+RELEASE_BODY=$'## What\'s Changed\n- Added automated release docs.\n- Updated imports.' \
+RELEASE_PUBLISHED_AT="2026-04-23T09:14:16Z" \
+RELEASE_URL="https://github.com/openpatch/typst-assessio/releases/tag/v9.9.9" \
+ python3 "$repo_root/scripts/update-release-docs.py" \
+  --readme "$tmp_dir/README.md" \
+  --typst-toml "$tmp_dir/typst.toml" \
+  --changelog "$tmp_dir/CHANGELOG.md"
+
+grep -q '@preview/assessio:9.9.9' "$tmp_dir/README.md"
+grep -q '^version = "9.9.9"$' "$tmp_dir/typst.toml"
+grep -q '^## \[9.9.9\] - 2026-04-23$' "$tmp_dir/CHANGELOG.md"
+grep -q "^### What's Changed$" "$tmp_dir/CHANGELOG.md"
+
+RELEASE_TAG="v9.9.9" \
+RELEASE_NAME="Test Release" \
+RELEASE_BODY=$'## What\'s Changed\n- Added automated release docs.\n- Updated imports.' \
+RELEASE_PUBLISHED_AT="2026-04-23T09:14:16Z" \
+RELEASE_URL="https://github.com/openpatch/typst-assessio/releases/tag/v9.9.9" \
+ python3 "$repo_root/scripts/update-release-docs.py" \
+  --readme "$tmp_dir/README.md" \
+  --typst-toml "$tmp_dir/typst.toml" \
+  --changelog "$tmp_dir/CHANGELOG.md"
+
+CHANGELOG_PATH="$tmp_dir/CHANGELOG.md" TYPST_TOML_PATH="$tmp_dir/typst.toml" python3 - <<'PY'
+from pathlib import Path
+import os
+
+content = Path(os.environ["CHANGELOG_PATH"]).read_text(encoding="utf-8")
+assert content.count("## [9.9.9] - 2026-04-23") == 1, content
+typst_toml = Path(os.environ["TYPST_TOML_PATH"]).read_text(encoding="utf-8")
+assert 'version = "9.9.9"' in typst_toml, typst_toml
+PY
