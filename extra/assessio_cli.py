@@ -723,55 +723,6 @@ def add_freeze_panes(doc: OpenDocumentSpreadsheet, freeze_rows: int = FREEZE_ROW
     doc.settings.addElement(config_item_set)
 
 
-def create_header_rows(table: Table, score_entries: List[ScoreEntry], max_points: float) -> None:
-    """Creates the two header rows for the grading sheet."""
-
-    header_row1 = TableRow(stylename="HeaderRowStyle")
-
-    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
-    cell.addElement(P(text="Name"))
-    header_row1.addElement(cell)
-
-    for score_entry in score_entries:
-        cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        cell.addElement(P(text=score_entry.label))
-        header_row1.addElement(cell)
-
-    for label in ["Σ", "%", "Grade"]:
-        cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        cell.addElement(P(text=label))
-        header_row1.addElement(cell)
-
-    table.addElement(header_row1)
-
-    header_row2 = TableRow(stylename="HeaderRowStyle")
-
-    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
-    cell.addElement(P(text="Max points"))
-    header_row2.addElement(cell)
-
-    for score_entry in score_entries:
-        points_str = str(score_entry.points)
-        cell = TableCell(stylename="HeaderStyle", valuetype="float", value=points_str)
-        cell.addElement(P(text=points_str))
-        header_row2.addElement(cell)
-
-    max_points_str = str(max_points)
-
-    cell = TableCell(stylename="HeaderStyle", valuetype="float", value=max_points_str)
-    cell.addElement(P(text=max_points_str))
-    header_row2.addElement(cell)
-
-    cell = TableCell(stylename="HeaderStyle", valuetype="string")
-    cell.addElement(P(text="100"))
-    header_row2.addElement(cell)
-
-    cell = TableCell(stylename="HeaderStyle", valuetype="string")
-    cell.addElement(P(text=""))
-    header_row2.addElement(cell)
-
-    table.addElement(header_row2)
-
 
 def create_student_row(
     student: Student,
@@ -816,60 +767,6 @@ def create_student_row(
     cell = TableCell(stylename="GradeStyle", valuetype="string", formula=grade_formula)
     cell.addElement(P(text=""))
     row.addElement(cell)
-
-    return row
-
-
-def create_ods_grading_sheet(
-    score_entries_raw: List[Dict[str, Any]],
-    grade_scale_raw: List[Dict[str, Any]],
-    students: List[Student],
-    output_file: Path,
-) -> Dict[str, Any]:
-    """Creates an ODS grading sheet for the given assessio document."""
-
-    score_entries = [ScoreEntry(**entry) for entry in score_entries_raw]
-    grade_scale = [GradeLevel(**entry) for entry in grade_scale_raw]
-
-    doc = OpenDocumentSpreadsheet()
-
-    style_manager = ODSStyleManager(doc)
-    style_manager.create_all_styles()
-
-    table = Table(name="Grading")
-
-    table.addElement(TableColumn(stylename="ColName"))
-    for _ in score_entries:
-        table.addElement(TableColumn(stylename="ColPoints"))
-    table.addElement(TableColumn(stylename="ColTotal"))
-    table.addElement(TableColumn(stylename="ColPercent"))
-    table.addElement(TableColumn(stylename="ColGrade"))
-
-    max_points = sum(entry.points for entry in score_entries)
-
-    create_header_rows(table, score_entries, max_points)
-
-    start_row = 3
-    for index, student in enumerate(students):
-        row = create_student_row(
-            student=student,
-            num_score_entries=len(score_entries),
-            max_points=max_points,
-            grade_scale=grade_scale,
-            row_index=start_row + index,
-        )
-        table.addElement(row)
-
-    doc.spreadsheet.addElement(table)
-    add_freeze_panes(doc)
-    doc.save(str(output_file))
-    return {
-        "output_file": output_file,
-        "students": len(students),
-        "score_entries": len(score_entries),
-        "max_points": max_points,
-        "grade_levels": len(grade_scale),
-    }
 
 
 def create_expectation_level_ods_grading_sheet(
@@ -1126,70 +1023,15 @@ def get_row_values(row: odf_table.TableRow) -> List[str]:
     return values
 
 
-def parse_ods_students(ods_file: Path) -> List[StudentScore]:
-    """Parses student scores from an ODS grading sheet."""
-
-    try:
-        doc = opendocument.load(str(ods_file))
-    except Exception as exc:
-        raise CLIError(f"Error while opening the ODS file: {exc}") from None
-
-    sheets = doc.spreadsheet.getElementsByType(odf_table.Table)
-    if not sheets:
-        raise CLIError("No table was found in the ODS file.")
-
-    sheet = sheets[0]
-    rows = sheet.getElementsByType(odf_table.TableRow)
-    if len(rows) < 3:
-        raise CLIError("ODS file has too few rows; expected at least 3.")
-
-    column_names = get_row_values(rows[0])
-
-    score_col_end = len(column_names)
-    for index, column_name in enumerate(column_names):
-        if column_name in ["Σ", "%", "Grade", "Note", "Total"]:
-            score_col_end = index
-            break
-
-    grade_col_index = None
-    for candidate in ["Grade", "Note"]:
-        try:
-            grade_col_index = column_names.index(candidate)
-            break
-        except ValueError:
-            continue
-
-    students_data: List[StudentScore] = []
-    for row in rows[2:]:
-        row_values = get_row_values(row)
-        if not row_values or not row_values[0].strip():
-            continue
-
-        name = row_values[0].strip()
-        scores: Dict[str, str] = {}
-
-        for index in range(1, min(score_col_end, len(row_values))):
-            column_name = column_names[index]
-            if not column_name:
-                continue
-            scores[column_name] = row_values[index].strip()
-
-        grade = None
-        if grade_col_index is not None and grade_col_index < len(row_values):
-            grade = row_values[grade_col_index].strip() or None
-
-        students_data.append(StudentScore(name=name, scores=scores, grade=grade))
-
-    if not students_data:
-        raise CLIError("No students were found in the ODS file.")
-
-    return students_data
-
-
-def parse_ods_students_expectations(
-    ods_file: Path, typst_file: Path
-) -> List[StudentScore]:
+def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
     """Parses student scores from an expectation-level ODS grading sheet."""
+    
+    # Query the expectations from the Typst file to get the correct keys
+    try:
+        expectations = query_all_expectations(typst_file)
+        score_entries = query_typst(typst_file, QUERY_SCORE_ENTRIES_LABEL)
+    except Exception as exc:
+        raise CLIError(f"Failed to query Typst document for expectation keys: {exc}") from None
     
     try:
         doc = opendocument.load(str(ods_file))
@@ -1207,13 +1049,6 @@ def parse_ods_students_expectations(
 
     # Get column names from first header row
     column_names = get_row_values(rows[0])
-    
-    # Query the expectations from the Typst file to get the correct keys
-    try:
-        expectations = query_all_expectations(typst_file)
-        score_entries = query_typst(typst_file, QUERY_SCORE_ENTRIES_LABEL)
-    except Exception as exc:
-        raise CLIError(f"Failed to query Typst document for expectation keys: {exc}") from None
     
     # Build the mapping from column index to expectation key
     # The first column is Name, then each expectation, then task totals, then Total, %, Grade
@@ -1487,18 +1322,6 @@ def default_apply_output(typst_path: Path) -> Path:
 
 
 def generate_grading_sheet(typst_path: Path, csv_path: Path, output_path: Path) -> Dict[str, Any]:
-    """Generates an ODS grading sheet for one assessio document."""
-
-    score_entries = query_typst(typst_path, QUERY_SCORE_ENTRIES_LABEL)
-    grade_scale = query_typst(typst_path, QUERY_GRADE_SCALE_LABEL)
-    students = load_students(csv_path)
-    summary = create_ods_grading_sheet(score_entries, grade_scale, students, output_path)
-    summary["typst_file"] = typst_path
-    summary["students_file"] = csv_path
-    return summary
-
-
-def generate_grading_sheet_expectations(typst_path: Path, csv_path: Path, output_path: Path) -> Dict[str, Any]:
     """Generates an ODS grading sheet with individual columns for each expectation."""
 
     score_entries = query_typst(typst_path, QUERY_SCORE_ENTRIES_LABEL)
@@ -1512,90 +1335,6 @@ def generate_grading_sheet_expectations(typst_path: Path, csv_path: Path, output
     summary["students_file"] = csv_path
     return summary
 
-
-def apply_grading_sheet(typst_path: Path, ods_path: Path, output_path: Path) -> Dict[str, Any]:
-    """Applies an ODS grading sheet and builds the combined rubric PDF."""
-
-    temp_csv_path: Optional[Path] = None
-    temp_scores_path: Optional[Path] = None
-    temp_typst_path: Optional[Path] = None
-
-    try:
-        # Try to detect if this is an expectation-level ODS by checking the number of columns
-        # If it has more columns than just score entries + 3 (Total, %, Grade), it's expectation-level
-        try:
-            doc = opendocument.load(str(ods_path))
-            sheets = doc.spreadsheet.getElementsByType(odf_table.Table)
-            if sheets:
-                rows = sheets[0].getElementsByType(odf_table.TableRow)
-                if len(rows) >= 1:
-                    header_cells = rows[0].getElementsByType(odf_table.TableCell)
-                    num_columns = len(header_cells)
-                    # Query the expected number of columns for task-level
-                    score_entries = query_typst(typst_path, QUERY_SCORE_ENTRIES_LABEL)
-                    expected_task_level_columns = len(score_entries) + 4  # Name + score entries + Total + % + Grade
-                    
-                    if num_columns > expected_task_level_columns + 5:  # Allow some margin
-                        # This is likely an expectation-level ODS
-                        students_data = parse_ods_students_expectations(ods_path, typst_path)
-                    else:
-                        # This is a task-level ODS
-                        students_data = parse_ods_students(ods_path)
-                else:
-                    students_data = parse_ods_students(ods_path)
-            else:
-                students_data = parse_ods_students(ods_path)
-        except Exception:
-            # If detection fails, fall back to task-level parsing
-            students_data = parse_ods_students(ods_path)
-        
-        typst_dir = typst_path.parent
-        grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
-        
-        # Get the assessio package directory
-        assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
-        
-        # Create temporary files in the assessio package directory
-        temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
-        temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
-
-        with open(typst_path, "r", encoding="utf-8") as handle:
-            typst_content = handle.read()
-
-        assessio_import_target = find_assessio_import_target(typst_content)
-        document_lang = extract_document_language(typst_content)
-        temp_typst_path = typst_dir / f".{typst_path.stem}_tmp.typ"
-        create_apply_wrapper(
-            assessio_import_target,
-            typst_path,
-            temp_csv_path,
-            temp_scores_path,
-            temp_typst_path,
-            grade_config,
-            document_lang,
-        )
-
-        root = project_root(typst_path)
-        compile_cmd = [
-            TYPST_CMD,
-            "compile",
-            "--root",
-            str(root),
-            str(temp_typst_path.resolve()),
-            str(output_path),
-        ]
-        run_command(compile_cmd, "Compilation failed")
-
-        return {
-            "output_file": output_path,
-            "rubrics": len(students_data),
-            "typst_file": typst_path,
-            "grading_file": ods_path,
-        }
-    finally:
-        cleanup_temp_files(
-            *(path for path in [temp_csv_path, temp_scores_path, temp_typst_path] if path is not None)
-        )
 
 
 def format_cli_error(exc: Exception) -> str:
@@ -1945,19 +1684,14 @@ def gui() -> None:
     type=click.Path(),
     help="Output ODS file (default: <typst-file>_grading.ods)",
 )
-@click.option(
-    "-e",
-    "--expectations",
-    is_flag=True,
-    default=False,
-    help="Create columns for each individual expectation instead of task-level aggregates",
-)
-def generate(typst_file: Optional[str], students_csv: Optional[str], output: Optional[str], expectations: bool) -> None:
+def generate(typst_file: Optional[str], students_csv: Optional[str], output: Optional[str]) -> None:
     """
     Generate an ODS grading sheet from an assessio Typst document.
 
+    Creates columns for each individual expectation, with automatic formulas
+    for task totals, overall total, percentage, and grade.
+
     If no files are passed, fzf is used for interactive selection.
-    Use --expectations to create columns for each individual expectation.
     """
 
     typst_path = (
@@ -1974,18 +1708,11 @@ def generate(typst_file: Optional[str], students_csv: Optional[str], output: Opt
     output_path = Path(output).resolve() if output else default_generate_output(typst_path)
 
     try:
-        if expectations:
-            summary = generate_grading_sheet_expectations(typst_path, csv_path, output_path)
-            click.echo(f"Created ODS grading sheet: {summary['output_file']}")
-            click.echo(f"  - {summary['students']} students")
-            click.echo(f"  - {summary['expectations']} expectation columns")
-            click.echo(f"  - {summary['max_points']} maximum points")
-        else:
-            summary = generate_grading_sheet(typst_path, csv_path, output_path)
-            click.echo(f"Created ODS grading sheet: {summary['output_file']}")
-            click.echo(f"  - {summary['students']} students")
-            click.echo(f"  - {summary['score_entries']} score columns")
-            click.echo(f"  - {summary['max_points']} maximum points")
+        summary = generate_grading_sheet(typst_path, csv_path, output_path)
+        click.echo(f"Created ODS grading sheet: {summary['output_file']}")
+        click.echo(f"  - {summary['students']} students")
+        click.echo(f"  - {summary['expectations']} expectation columns")
+        click.echo(f"  - {summary['max_points']} maximum points")
 
     except Exception as exc:
         click.echo(f"Error: {format_cli_error(exc)}", err=True)
@@ -2003,21 +1730,13 @@ def generate(typst_file: Optional[str], students_csv: Optional[str], output: Opt
     type=click.Path(),
     help="Output PDF file (default: <typst-file-basename>_all.pdf)",
 )
-@click.option(
-    "-e",
-    "--expectations",
-    is_flag=True,
-    default=False,
-    help="Parse an expectation-level ODS file (with individual expectation columns)",
-)
-def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optional[str], expectations: bool) -> None:
+def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optional[str]) -> None:
     """
     Apply an ODS grading sheet and compile all student-specific rubrics.
 
-    The command reads the spreadsheet, creates temporary student and score files,
-    builds a small wrapper document around the original Typst source, and
-    compiles the final PDF.
-    Use --expectations if the ODS has individual expectation columns.
+    The command reads the spreadsheet (expectation-level with individual expectation columns),
+    creates temporary student and score files, builds a small wrapper document around
+    the original Typst source, and compiles the final PDF.
     """
 
     typst_path = (
@@ -2034,53 +1753,50 @@ def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optiona
     output_path = Path(output).resolve() if output else default_apply_output(typst_path)
 
     try:
-        if expectations:
-            # Force expectation-level parsing
-            students_data = parse_ods_students_expectations(ods_path, typst_path)
-            grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
-            
-            # Get the assessio package directory
-            assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
-            
-            # Create temporary files in the assessio package directory
-            temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
-            temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
-            
-            with open(typst_path, "r", encoding="utf-8") as handle:
-                typst_content = handle.read()
-            
-            assessio_import_target = find_assessio_import_target(typst_content)
-            document_lang = extract_document_language(typst_content)
-            temp_typst_path = typst_path.parent / f".{typst_path.stem}_tmp.typ"
-            create_apply_wrapper(
-                assessio_import_target,
-                typst_path,
-                temp_csv_path,
-                temp_scores_path,
-                temp_typst_path,
-                grade_config,
-                document_lang,
-            )
-            
-            root = project_root(typst_path)
-            compile_cmd = [
-                TYPST_CMD,
-                "compile",
-                "--root",
-                str(root),
-                str(temp_typst_path.resolve()),
-                str(output_path),
-            ]
-            run_command(compile_cmd, "Compilation failed")
-            
-            summary = {
-                "output_file": output_path,
-                "rubrics": len(students_data),
-                "typst_file": typst_path,
-                "grading_file": ods_path,
-            }
-        else:
-            summary = apply_grading_sheet(typst_path, ods_path, output_path)
+        # Parse expectation-level ODS
+        students_data = parse_ods_students(ods_path, typst_path)
+        grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
+        
+        # Get the assessio package directory
+        assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
+        
+        # Create temporary files in the assessio package directory
+        temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
+        temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
+        
+        with open(typst_path, "r", encoding="utf-8") as handle:
+            typst_content = handle.read()
+        
+        assessio_import_target = find_assessio_import_target(typst_content)
+        document_lang = extract_document_language(typst_content)
+        temp_typst_path = typst_path.parent / f".{typst_path.stem}_tmp.typ"
+        create_apply_wrapper(
+            assessio_import_target,
+            typst_path,
+            temp_csv_path,
+            temp_scores_path,
+            temp_typst_path,
+            grade_config,
+            document_lang,
+        )
+        
+        root = project_root(typst_path)
+        compile_cmd = [
+            TYPST_CMD,
+            "compile",
+            "--root",
+            str(root),
+            str(temp_typst_path.resolve()),
+            str(output_path),
+        ]
+        run_command(compile_cmd, "Compilation failed")
+        
+        summary = {
+            "output_file": output_path,
+            "rubrics": len(students_data),
+            "typst_file": typst_path,
+            "grading_file": ods_path,
+        }
         click.echo(f"Created PDF: {summary['output_file']}")
         click.echo(f"  - {summary['rubrics']} rubrics generated")
 
