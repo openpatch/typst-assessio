@@ -829,11 +829,8 @@ def create_expectation_level_ods_grading_sheet(
     # Expectation columns
     for exp in expectations:
         cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        # Use a shortened label for the column header
-        label = f"{exp.task}{exp.part if exp.part else ''}"
-        # Truncate if too long
-        if len(label) > 5:
-            label = f"T{exp.task}"
+        # Use the point value as the column header
+        label = str(int(exp.points)) if exp.points == int(exp.points) else str(exp.points)
         cell.addElement(P(text=label))
         header_row1.addElement(cell)
     
@@ -851,18 +848,46 @@ def create_expectation_level_ods_grading_sheet(
     
     table.addElement(header_row1)
     
-    # Second header row with max points
+    # Second header row with expectation identifiers
     header_row2 = TableRow(stylename="HeaderRowStyle")
     
     cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
-    cell.addElement(P(text="Max points"))
+    cell.addElement(P(text="Task"))
     header_row2.addElement(cell)
+    
+    # Expectation identifiers (task.part)
+    for exp in expectations:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        label = f"{exp.task}{exp.part if exp.part else ''}"
+        cell.addElement(P(text=label))
+        header_row2.addElement(cell)
+    
+    # Task total columns
+    for task in unique_tasks:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        cell.addElement(P(text=f"T{task}"))
+        header_row2.addElement(cell)
+    
+    # Total, %, Grade
+    for label in ["Total", "%", "Grade"]:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        cell.addElement(P(text=label))
+        header_row2.addElement(cell)
+    
+    table.addElement(header_row2)
+    
+    # Third header row with max points
+    header_row3 = TableRow(stylename="HeaderRowStyle")
+    
+    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
+    cell.addElement(P(text="Max"))
+    header_row3.addElement(cell)
     
     # Max points for each expectation
     for exp in expectations:
         cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(exp.points))
         cell.addElement(P(text=str(exp.points)))
-        header_row2.addElement(cell)
+        header_row3.addElement(cell)
     
     # Max points for each task
     task_max_points = {}
@@ -878,25 +903,25 @@ def create_expectation_level_ods_grading_sheet(
                 max_pts += entry.points
         cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_pts))
         cell.addElement(P(text=str(max_pts)))
-        header_row2.addElement(cell)
+        header_row3.addElement(cell)
     
     # Overall max points
     cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_points))
     cell.addElement(P(text=str(max_points)))
-    header_row2.addElement(cell)
+    header_row3.addElement(cell)
     
     cell = TableCell(stylename="HeaderStyle", valuetype="string")
     cell.addElement(P(text="100"))
-    header_row2.addElement(cell)
+    header_row3.addElement(cell)
     
     cell = TableCell(stylename="HeaderStyle", valuetype="string")
     cell.addElement(P(text=""))
-    header_row2.addElement(cell)
+    header_row3.addElement(cell)
     
-    table.addElement(header_row2)
+    table.addElement(header_row3)
 
     # Create student rows
-    start_row = 3
+    start_row = 4
     for index, student in enumerate(students):
         row = create_expectation_level_student_row(
             student=student,
@@ -1044,8 +1069,8 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
 
     sheet = sheets[0]
     rows = sheet.getElementsByType(odf_table.TableRow)
-    if len(rows) < 3:
-        raise CLIError("ODS file has too few rows; expected at least 3.")
+    if len(rows) < 4:
+        raise CLIError("ODS file has too few rows; expected at least 4.")
 
     # Get column names from first header row
     column_names = get_row_values(rows[0])
@@ -1116,7 +1141,7 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
     # The first expectation column (index 1) corresponds to the first expectation, etc.
     
     students_data: List[StudentScore] = []
-    for row in rows[2:]:
+    for row in rows[3:]:
         row_values = get_row_values(row)
         if not row_values or not row_values[0].strip():
             continue
