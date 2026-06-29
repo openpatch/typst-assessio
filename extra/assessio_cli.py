@@ -131,6 +131,34 @@ class StudentScore:
     grade: Optional[str] = None
 
 
+@dataclass
+class Expectation:
+    """Represents one assessio expectation with all its properties."""
+
+    task: int
+    part: Optional[str]
+    group: Optional[str]
+    description: str
+    points: float
+    label: Optional[str]
+    idx: int
+    order: int
+
+    @property
+    def key(self) -> str:
+        """Returns the score key for this expectation."""
+        if self.part:
+            return f"{self.task}{self.part}"
+        return str(self.task)
+
+    @property
+    def display_label(self) -> str:
+        """Returns a displayable label for this expectation."""
+        if self.part:
+            return f"{self.task}{self.part}"
+        return str(self.task)
+
+
 # ============================================================================
 # Style manager
 # ============================================================================
@@ -319,6 +347,82 @@ def query_typst(typst_file: Path, label: str) -> Any:
         raise CLIError(f"Failed to parse JSON for '{label}': {exc}") from None
 
 
+def query_typst_raw(typst_file: Path, expr: str) -> str:
+    """Executes a Typst expression and returns the raw stdout."""
+
+    cmd = [
+        TYPST_CMD,
+        "eval",
+        expr,
+        "--root",
+        str(project_root(typst_file)),
+        "--in",
+        str(typst_file.resolve())
+    ]
+    result = run_command(cmd, f"Failed to evaluate expression")
+    return result.stdout
+
+
+def extract_text_from_typst_ast(ast_node: Any) -> str:
+    """Extracts plain text from a Typst AST node."""
+    if isinstance(ast_node, str):
+        return ast_node
+    if isinstance(ast_node, dict):
+        if ast_node.get("func") == "text":
+            return ast_node.get("text", "")
+        elif ast_node.get("func") == "sequence":
+            children = ast_node.get("children", [])
+            return "".join(extract_text_from_typst_ast(child) for child in children)
+        elif ast_node.get("func") == "space":
+            return " "
+        elif ast_node.get("func") == "smartquote":
+            text = ast_node.get("text", "")
+            double = ast_node.get("double", False)
+            if double:
+                return f'"{text}"'
+            return f"'{text}'"
+        else:
+            # For other nodes, try to get text from children or fall back to empty
+            children = ast_node.get("children", [])
+            if children:
+                return "".join(extract_text_from_typst_ast(child) for child in children)
+            return ""
+    if isinstance(ast_node, list):
+        return "".join(extract_text_from_typst_ast(item) for item in ast_node)
+    return str(ast_node)
+
+
+def query_all_expectations(typst_file: Path) -> List[Expectation]:
+    """Queries all individual expectations from an assessio Typst document."""
+    try:
+        # Query the expectations-state final value
+        expr = 'import "@local/assessio:0.1.0": *; expectations-state.final()'
+        raw_json = query_typst_raw(typst_file, expr)
+        expectations_raw = json.loads(raw_json)
+        
+        expectations = []
+        for exp in expectations_raw:
+            # Extract description text from AST
+            desc_raw = exp.get("description", {})
+            description = extract_text_from_typst_ast(desc_raw)
+            
+            expectation = Expectation(
+                task=int(exp.get("task", 0)),
+                part=exp.get("part"),
+                group=exp.get("group"),
+                description=description,
+                points=float(exp.get("points", 0)),
+                label=exp.get("label"),
+                idx=int(exp.get("idx", 0)),
+                order=int(exp.get("order", 0)),
+            )
+            expectations.append(expectation)
+        
+        return expectations
+    except Exception as exc:
+        raise CLIError(f"Failed to query expectations: {exc}") from None
+
+
 def _get_first_value(row: Dict[str, str], *keys: str) -> str:
     """Returns the first non-empty value for a set of possible CSV headers."""
 
@@ -327,6 +431,89 @@ def _get_first_value(row: Dict[str, str], *keys: str) -> str:
         if value is not None and value.strip():
             return value.strip()
     return ""
+
+
+def _find_column_single(fieldnames: List[str], desired_name: str) -> Optional[str]:
+    """Finds a column using a single name with various matching strategies."""
+    if not fieldnames:
+        return None
+    
+    # Normalize the desired name for comparison
+    desired_normalized = desired_name.lower().replace(" ", "").replace("_", "").replace(".", "")
+    
+    # Try exact match first
+    if desired_name in fieldnames:
+        return desired_name
+    
+    # Try case-insensitive exact match
+    for fname in fieldnames:
+        if fname.lower() == desired_name.lower():
+            return fname
+    
+    # Try normalized match (ignoring spaces, underscores, dots and case)
+    for fname in fieldnames:
+        fname_normalized = fname.lower().replace(" ", "").replace("_", "").replace(".", "")
+        if fname_normalized == desired_normalized:
+            return fname
+    
+    return None
+
+
+def _find_column(fieldnames: List[str], desired_name: str, alternatives: Optional[List[str]] = None) -> Optional[str]:
+    """Finds the best matching column name from fieldnames for a desired name.
+    
+    Tries to match with various strategies:
+    1. Exact match
+    2. Case-insensitive exact match
+    3. Match with underscores/spaces/dots normalized
+    4. Alternative names (e.g., "surname" for "last_name")
+    
+    Returns None if no match is found.
+    """
+    if not fieldnames:
+        return None
+    
+    # List of alternative names to try for each standard name
+    if alternatives is None:
+        alternatives = []
+    
+    # Try the primary name first
+    result = _find_column_single(fieldnames, desired_name)
+    if result:
+        return result
+    
+    # Try alternative names
+    for alt_name in alternatives:
+        result = _find_column_single(fieldnames, alt_name)
+        if result:
+            return result
+    
+    return None
+
+
+def select_column_with_fzf(fieldnames: List[str], prompt: str) -> Optional[str]:
+    """Uses fzf to let the user select a column from available fieldnames."""
+    
+    if not fieldnames:
+        return None
+    
+    try:
+        process = subprocess.Popen(
+            [FZF_CMD, "--prompt", f"{prompt} > ", "--height", "40%", "--reverse"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        stdout, _stderr = process.communicate(input="\n".join(fieldnames))
+
+        if process.returncode != 0:
+            return None
+
+        selected = stdout.strip()
+        return selected if selected in fieldnames else None
+    except FileNotFoundError:
+        return None
 
 
 def detect_csv_delimiter(csv_file: Path) -> str:
@@ -341,13 +528,16 @@ def detect_csv_delimiter(csv_file: Path) -> str:
         return CSV_DELIMITER
 
 
-def load_students(csv_file: Path) -> List[Student]:
+def load_students(csv_file: Path, interactive: bool = True) -> List[Student]:
     """
     Loads student data from a TSV or CSV file.
 
     Preferred header format:
         last_name    first_name    class
         Miller       Ava           10A
+    
+    Column names are matched flexibly (case-insensitive, ignores spaces/underscores/dots).
+    If automatic matching fails and interactive=True, the user can select columns via fzf.
     """
 
     students: List[Student] = []
@@ -358,17 +548,44 @@ def load_students(csv_file: Path) -> List[Student]:
             reader = csv.DictReader(handle, delimiter=delimiter)
             fieldnames = reader.fieldnames or []
 
-            required_fields = {"last_name", "first_name"}
-            if not required_fields.issubset(fieldnames):
+            # Find the actual column names using flexible matching
+            # Try alternative names for common translations
+            last_name_alternatives = ["surname", "lastname", "familyname", "family_name", 
+                                       "langname", "nachname", "nom", "apellido", "cognome"]
+            first_name_alternatives = ["givenname", "firstname", "given_name", 
+                                        "vorname", "prenom", "nombre", "nome"]
+            class_alternatives = ["klasse", "classroom", "grade", "year", "course", 
+                                   "classe", "curso", "klas", "group", "section"]
+            
+            last_name_col = _find_column(fieldnames, "last_name", last_name_alternatives)
+            first_name_col = _find_column(fieldnames, "first_name", first_name_alternatives)
+            class_col = _find_column(fieldnames, "class", class_alternatives)
+
+            # If automatic matching failed, try interactive selection
+            if interactive and (not last_name_col or not first_name_col):
+                if not last_name_col:
+                    last_name_col = select_column_with_fzf(
+                        fieldnames, "Select last name column"
+                    )
+                if not first_name_col:
+                    first_name_col = select_column_with_fzf(
+                        fieldnames, "Select first name column"
+                    )
+                if not class_col:
+                    class_col = select_column_with_fzf(
+                        fieldnames, "Select class column (optional)"
+                    )
+
+            if not last_name_col or not first_name_col:
                 raise CLIError(
-                    "Error: student file must contain 'last_name' and 'first_name'. "
+                    "Error: student file must contain 'last_name' and 'first_name' columns. "
                     f"Found: {fieldnames}"
                 )
 
             for row_number, row in enumerate(reader, start=2):
-                first_name = _get_first_value(row, "first_name")
-                last_name = _get_first_value(row, "last_name")
-                class_name = _get_first_value(row, "class")
+                first_name = _get_first_value(row, first_name_col) if first_name_col else ""
+                last_name = _get_first_value(row, last_name_col) if last_name_col else ""
+                class_name = _get_first_value(row, class_col) if class_col else ""
 
                 if first_name and last_name:
                     students.append(
@@ -465,6 +682,15 @@ def spreadsheet_column_label(index: int) -> str:
         remaining, remainder = divmod(remaining - 1, 26)
         result = chr(65 + remainder) + result
 
+    return result
+
+
+def spreadsheet_column_index(label: str) -> int:
+    """Converts a spreadsheet column label (A, B, ..., AA, AB) to a 1-based index."""
+    
+    result = 0
+    for char in label.upper():
+        result = result * 26 + (ord(char) - ord('A') + 1)
     return result
 
 
@@ -646,6 +872,238 @@ def create_ods_grading_sheet(
     }
 
 
+def create_expectation_level_ods_grading_sheet(
+    expectations: List[Expectation],
+    score_entries_raw: List[Dict[str, Any]],
+    grade_scale_raw: List[Dict[str, Any]],
+    students: List[Student],
+    output_file: Path,
+) -> Dict[str, Any]:
+    """Creates an ODS grading sheet with individual columns for each expectation."""
+
+    score_entries = [ScoreEntry(**entry) for entry in score_entries_raw]
+    grade_scale = [GradeLevel(**entry) for entry in grade_scale_raw]
+    
+    # Group expectations by their score entry key
+    expectations_by_key: Dict[str, List[Expectation]] = {}
+    for exp in expectations:
+        key = exp.key
+        if key not in expectations_by_key:
+            expectations_by_key[key] = []
+        expectations_by_key[key].append(exp)
+    
+    # Calculate column widths - we need columns for:
+    # - Name
+    # - Each expectation
+    # - Task totals (one per task)
+    # - Overall total
+    # - Percentage
+    # - Grade
+    
+    # Get unique task numbers for task total columns
+    unique_tasks = sorted(set(exp.task for exp in expectations))
+    
+    doc = OpenDocumentSpreadsheet()
+    style_manager = ODSStyleManager(doc)
+    style_manager.create_all_styles()
+
+    table = Table(name="Grading")
+
+    # Add columns: Name, each expectation, each task total, overall total, percent, grade
+    table.addElement(TableColumn(stylename="ColName"))
+    for exp in expectations:
+        table.addElement(TableColumn(stylename="ColPoints"))
+    for _ in unique_tasks:
+        table.addElement(TableColumn(stylename="ColTotal"))
+    table.addElement(TableColumn(stylename="ColTotal"))  # Overall total
+    table.addElement(TableColumn(stylename="ColPercent"))
+    table.addElement(TableColumn(stylename="ColGrade"))
+
+    max_points = sum(entry.points for entry in score_entries)
+
+    # Create header rows
+    header_row1 = TableRow(stylename="HeaderRowStyle")
+    
+    # Name column
+    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
+    cell.addElement(P(text="Name"))
+    header_row1.addElement(cell)
+    
+    # Expectation columns
+    for exp in expectations:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        # Use a shortened label for the column header
+        label = f"{exp.task}{exp.part if exp.part else ''}"
+        # Truncate if too long
+        if len(label) > 5:
+            label = f"T{exp.task}"
+        cell.addElement(P(text=label))
+        header_row1.addElement(cell)
+    
+    # Task total columns
+    for task in unique_tasks:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        cell.addElement(P(text=f"T{task}"))
+        header_row1.addElement(cell)
+    
+    # Overall total, percent, grade
+    for label in ["Total", "%", "Grade"]:
+        cell = TableCell(stylename="HeaderStyle", valuetype="string")
+        cell.addElement(P(text=label))
+        header_row1.addElement(cell)
+    
+    table.addElement(header_row1)
+    
+    # Second header row with max points
+    header_row2 = TableRow(stylename="HeaderRowStyle")
+    
+    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
+    cell.addElement(P(text="Max points"))
+    header_row2.addElement(cell)
+    
+    # Max points for each expectation
+    for exp in expectations:
+        cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(exp.points))
+        cell.addElement(P(text=str(exp.points)))
+        header_row2.addElement(cell)
+    
+    # Max points for each task
+    task_max_points = {}
+    for entry in score_entries:
+        task_max_points[entry.key] = entry.points
+    
+    for task in unique_tasks:
+        task_key = str(task)
+        max_pts = task_max_points.get(task_key, 0)
+        # Also check for subtasks
+        for entry in score_entries:
+            if str(entry.key).startswith(task_key):
+                max_pts += entry.points
+        cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_pts))
+        cell.addElement(P(text=str(max_pts)))
+        header_row2.addElement(cell)
+    
+    # Overall max points
+    cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_points))
+    cell.addElement(P(text=str(max_points)))
+    header_row2.addElement(cell)
+    
+    cell = TableCell(stylename="HeaderStyle", valuetype="string")
+    cell.addElement(P(text="100"))
+    header_row2.addElement(cell)
+    
+    cell = TableCell(stylename="HeaderStyle", valuetype="string")
+    cell.addElement(P(text=""))
+    header_row2.addElement(cell)
+    
+    table.addElement(header_row2)
+
+    # Create student rows
+    start_row = 3
+    for index, student in enumerate(students):
+        row = create_expectation_level_student_row(
+            student=student,
+            expectations=expectations,
+            unique_tasks=unique_tasks,
+            score_entries=score_entries,
+            max_points=max_points,
+            grade_scale=grade_scale,
+            row_index=start_row + index,
+        )
+        table.addElement(row)
+
+    doc.spreadsheet.addElement(table)
+    add_freeze_panes(doc)
+    doc.save(str(output_file))
+    return {
+        "output_file": output_file,
+        "students": len(students),
+        "expectations": len(expectations),
+        "max_points": max_points,
+        "grade_levels": len(grade_scale),
+    }
+
+
+def create_expectation_level_student_row(
+    student: Student,
+    expectations: List[Expectation],
+    unique_tasks: List[int],
+    score_entries: List[ScoreEntry],
+    max_points: float,
+    grade_scale: List[GradeLevel],
+    row_index: int,
+) -> TableRow:
+    """Creates one spreadsheet row for a student with expectation-level columns."""
+    
+    row = TableRow(stylename="RowStyle")
+    
+    # Name cell
+    cell = TableCell(stylename="CellStyle", valuetype="string")
+    cell.addElement(P(text=student.full_name))
+    row.addElement(cell)
+    
+    # Expectation score cells (empty, to be filled in)
+    exp_start_col = 2
+    for _ in expectations:
+        cell = TableCell(stylename="CenterStyle", valuetype="float", value="0")
+        cell.addElement(P(text=""))
+        row.addElement(cell)
+    
+    # Task total cells with formulas
+    task_start_col = exp_start_col + len(expectations)
+    task_col_map = {task: task_start_col + idx for idx, task in enumerate(unique_tasks)}
+    
+    for task in unique_tasks:
+        # Find all expectation columns for this task
+        exp_cols_for_task = []
+        for idx, exp in enumerate(expectations):
+            if exp.task == task:
+                exp_cols_for_task.append(spreadsheet_column_label(exp_start_col + idx))
+        
+        if exp_cols_for_task:
+            start_col = exp_cols_for_task[0]
+            end_col = exp_cols_for_task[-1]
+            sum_formula = f"of:=SUM([.{start_col}{row_index}:.{end_col}{row_index}])"
+        else:
+            sum_formula = "of:=0"
+        
+        cell = TableCell(stylename="TotalStyle", valuetype="float", formula=sum_formula)
+        cell.addElement(P(text="0"))
+        row.addElement(cell)
+    
+    # Overall total with formula
+    if len(expectations) > 0:
+        exp_start = spreadsheet_column_label(exp_start_col)
+        exp_end = spreadsheet_column_label(exp_start_col + len(expectations) - 1)
+        sum_formula = f"of:=SUM([.{exp_start}{row_index}:.{exp_end}{row_index}])"
+    else:
+        sum_formula = "of:=0"
+    
+    total_col = spreadsheet_column_label(task_start_col + len(unique_tasks))
+    cell = TableCell(stylename="TotalStyle", valuetype="float", formula=sum_formula)
+    cell.addElement(P(text="0"))
+    row.addElement(cell)
+    
+    # Percentage formula
+    percent_formula = f"of:=[.{total_col}{row_index}]/{max_points}"
+    cell = TableCell(stylename="TotalStyle", valuetype="percentage", formula=percent_formula)
+    cell.addElement(P(text="0%"))
+    row.addElement(cell)
+    
+    # Grade formula
+    # total_col is something like "B", "AA", etc.
+    # We need the next column after total for percent, and after that for grade
+    total_col_idx = spreadsheet_column_index(total_col)
+    percent_col = spreadsheet_column_label(total_col_idx + 1)
+    percent_cell = f"[.{percent_col}{row_index}]"
+    grade_formula = create_grade_formula(percent_cell, grade_scale)
+    cell = TableCell(stylename="GradeStyle", valuetype="string", formula=grade_formula)
+    cell.addElement(P(text=""))
+    row.addElement(cell)
+    
+    return row
+
+
 # ============================================================================
 # ODS parsing
 # ============================================================================
@@ -725,6 +1183,140 @@ def parse_ods_students(ods_file: Path) -> List[StudentScore]:
     if not students_data:
         raise CLIError("No students were found in the ODS file.")
 
+    return students_data
+
+
+def parse_ods_students_expectations(
+    ods_file: Path, typst_file: Path
+) -> List[StudentScore]:
+    """Parses student scores from an expectation-level ODS grading sheet."""
+    
+    try:
+        doc = opendocument.load(str(ods_file))
+    except Exception as exc:
+        raise CLIError(f"Error while opening the ODS file: {exc}") from None
+
+    sheets = doc.spreadsheet.getElementsByType(odf_table.Table)
+    if not sheets:
+        raise CLIError("No table was found in the ODS file.")
+
+    sheet = sheets[0]
+    rows = sheet.getElementsByType(odf_table.TableRow)
+    if len(rows) < 3:
+        raise CLIError("ODS file has too few rows; expected at least 3.")
+
+    # Get column names from first header row
+    column_names = get_row_values(rows[0])
+    
+    # Query the expectations from the Typst file to get the correct keys
+    try:
+        expectations = query_all_expectations(typst_file)
+        score_entries = query_typst(typst_file, QUERY_SCORE_ENTRIES_LABEL)
+    except Exception as exc:
+        raise CLIError(f"Failed to query Typst document for expectation keys: {exc}") from None
+    
+    # Build the mapping from column index to expectation key
+    # The first column is Name, then each expectation, then task totals, then Total, %, Grade
+    # We need to identify which columns correspond to which expectations
+    
+    # Column 0 is always Name
+    # Columns 1 to N are expectations
+    # Then task totals, then Total, %, Grade
+    
+    # Find the grade column index
+    grade_col_index = None
+    for candidate in ["Grade", "Note"]:
+        try:
+            grade_col_index = column_names.index(candidate)
+            break
+        except ValueError:
+            continue
+    
+    # Find the total column index (overall total)
+    total_col_index = None
+    for candidate in ["Total", "Σ"]:
+        try:
+            total_col_index = column_names.index(candidate)
+            break
+        except ValueError:
+            continue
+    
+    # Find the percent column index
+    percent_col_index = None
+    for candidate in ["%", "Percent"]:
+        try:
+            percent_col_index = column_names.index(candidate)
+            break
+        except ValueError:
+            continue
+    
+    # The expectation columns are between Name (0) and the first non-expectation column
+    # We need to determine which columns are expectations vs task totals
+    # We'll assume that columns after Name up to (but not including) the task total/Total columns are expectations
+    
+    # For simplicity, let's assume the format is:
+    # [Name, Exp1, Exp2, ..., ExpN, Task1_Total, Task2_Total, ..., Total, %, Grade]
+    # We need to identify which columns are task totals by their header (T1, T2, etc.)
+    
+    # Find where task totals start
+    task_total_start = None
+    for idx, name in enumerate(column_names[1:], start=1):
+        if name and (name.startswith("T") or name in ["Total", "Σ", "%", "Grade", "Note"]):
+            task_total_start = idx
+            break
+    
+    # If we couldn't find task totals, assume all columns after Name except Total/%/Grade are expectations
+    if task_total_start is None:
+        # Find the first special column
+        for idx, name in enumerate(column_names[1:], start=1):
+            if name in ["Total", "Σ", "%", "Grade", "Note"]:
+                task_total_start = idx
+                break
+    
+    if task_total_start is None:
+        task_total_start = len(column_names)
+    
+    # Now build the expectation keys
+    # For expectation columns, we use the order from the Typst file
+    # The first expectation column (index 1) corresponds to the first expectation, etc.
+    
+    students_data: List[StudentScore] = []
+    for row in rows[2:]:
+        row_values = get_row_values(row)
+        if not row_values or not row_values[0].strip():
+            continue
+
+        name = row_values[0].strip()
+        scores: Dict[str, str] = {}
+        
+        # Add expectation scores
+        for idx in range(1, min(task_total_start, len(row_values))):
+            if idx - 1 < len(expectations):
+                exp = expectations[idx - 1]
+                scores[exp.key] = row_values[idx].strip()
+        
+        # Add task totals if present
+        # Find all task total columns (they have headers like T1, T2, etc.)
+        for idx, col_name in enumerate(column_names):
+            if col_name and col_name.startswith("T") and col_name[1:].isdigit():
+                task_num = int(col_name[1:])
+                if idx < len(row_values):
+                    scores[f"task_{task_num}_total"] = row_values[idx].strip()
+        
+        # Add overall total
+        if total_col_index is not None and total_col_index < len(row_values):
+            scores["total"] = row_values[total_col_index].strip()
+        
+        # Add grade
+        grade = None
+        if grade_col_index is not None and grade_col_index < len(row_values):
+            grade = row_values[grade_col_index].strip() or None
+        
+        students_data.append(StudentScore(name=name, scores=scores, grade=grade))
+    
+    if not students_data:
+        raise CLIError("No students were found in the ODS file.")
+    
     return students_data
 
 
@@ -817,6 +1409,16 @@ def find_assessio_import_target(content: str) -> str:
     raise ValueError("Could not find an assessio import in the Typst file.")
 
 
+def extract_document_language(content: str) -> str:
+    """Extracts the language setting from a Typst document."""
+
+    match = re.search(r'#set text\([^)]*lang:\s*["\']([^"\']+)["\']', content)
+    if match:
+        return match.group(1)
+    
+    return "en"  # Default to English
+
+
 def create_apply_wrapper(
     assessio_import_target: str,
     typst_file: Path,
@@ -824,24 +1426,25 @@ def create_apply_wrapper(
     scores_path: Path,
     wrapper_path: Path,
     grade_config: Dict[str, Any],
+    document_lang: str = "en",
 ) -> None:
     """Creates a temporary wrapper that suppresses master renders and appends batch rubrics."""
 
-    root = project_root(typst_file)
-    students_arg = students_tsv.resolve().relative_to(root.resolve()).as_posix()
-    scores_arg = scores_path.resolve().relative_to(root.resolve()).as_posix()
+    # Use paths relative to assessio package directory
+    # Since the files are now in the assessio package dir, we can use just the filename
+    students_arg = students_tsv.name
+    scores_arg = scores_path.name
 
     wrapper_lines = [
-        f"#import {assessio_import_target}: generate-rubrics-from-state",
-        '#let _assessio_render_suppressed = state("_assessio-render-suppressed", false)',
-        "#_assessio_render_suppressed.update(_ => true)",
+        f"#import {assessio_import_target}: generate-with-all-rubrics",
         "",
-        f"#include {to_typst_literal(typst_file.name)}",
+        f"#set text(lang: {to_typst_literal(document_lang)})",
         "",
-        "#_assessio_render_suppressed.update(_ => false)",
-        "",
-        "#generate-rubrics-from-state(",
+        "#generate-with-all-rubrics(",
         f"  {to_typst_literal(students_arg)},",
+        "  {",
+        f"    include {to_typst_literal(typst_file.name)}",
+        "  },",
         f'  grading-system: {to_typst_literal(grade_config.get("grading_system", "grades"))},',
     ]
 
@@ -895,6 +1498,21 @@ def generate_grading_sheet(typst_path: Path, csv_path: Path, output_path: Path) 
     return summary
 
 
+def generate_grading_sheet_expectations(typst_path: Path, csv_path: Path, output_path: Path) -> Dict[str, Any]:
+    """Generates an ODS grading sheet with individual columns for each expectation."""
+
+    score_entries = query_typst(typst_path, QUERY_SCORE_ENTRIES_LABEL)
+    grade_scale = query_typst(typst_path, QUERY_GRADE_SCALE_LABEL)
+    expectations = query_all_expectations(typst_path)
+    students = load_students(csv_path)
+    summary = create_expectation_level_ods_grading_sheet(
+        expectations, score_entries, grade_scale, students, output_path
+    )
+    summary["typst_file"] = typst_path
+    summary["students_file"] = csv_path
+    return summary
+
+
 def apply_grading_sheet(typst_path: Path, ods_path: Path, output_path: Path) -> Dict[str, Any]:
     """Applies an ODS grading sheet and builds the combined rubric PDF."""
 
@@ -903,16 +1521,49 @@ def apply_grading_sheet(typst_path: Path, ods_path: Path, output_path: Path) -> 
     temp_typst_path: Optional[Path] = None
 
     try:
-        students_data = parse_ods_students(ods_path)
+        # Try to detect if this is an expectation-level ODS by checking the number of columns
+        # If it has more columns than just score entries + 3 (Total, %, Grade), it's expectation-level
+        try:
+            doc = opendocument.load(str(ods_path))
+            sheets = doc.spreadsheet.getElementsByType(odf_table.Table)
+            if sheets:
+                rows = sheets[0].getElementsByType(odf_table.TableRow)
+                if len(rows) >= 1:
+                    header_cells = rows[0].getElementsByType(odf_table.TableCell)
+                    num_columns = len(header_cells)
+                    # Query the expected number of columns for task-level
+                    score_entries = query_typst(typst_path, QUERY_SCORE_ENTRIES_LABEL)
+                    expected_task_level_columns = len(score_entries) + 4  # Name + score entries + Total + % + Grade
+                    
+                    if num_columns > expected_task_level_columns + 5:  # Allow some margin
+                        # This is likely an expectation-level ODS
+                        students_data = parse_ods_students_expectations(ods_path, typst_path)
+                    else:
+                        # This is a task-level ODS
+                        students_data = parse_ods_students(ods_path)
+                else:
+                    students_data = parse_ods_students(ods_path)
+            else:
+                students_data = parse_ods_students(ods_path)
+        except Exception:
+            # If detection fails, fall back to task-level parsing
+            students_data = parse_ods_students(ods_path)
+        
         typst_dir = typst_path.parent
         grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
-        temp_csv_path = create_temp_students_tsv(students_data, typst_dir)
-        temp_scores_path = create_temp_scores_json(students_data, typst_dir)
+        
+        # Get the assessio package directory
+        assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
+        
+        # Create temporary files in the assessio package directory
+        temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
+        temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
 
         with open(typst_path, "r", encoding="utf-8") as handle:
             typst_content = handle.read()
 
         assessio_import_target = find_assessio_import_target(typst_content)
+        document_lang = extract_document_language(typst_content)
         temp_typst_path = typst_dir / f".{typst_path.stem}_tmp.typ"
         create_apply_wrapper(
             assessio_import_target,
@@ -921,6 +1572,7 @@ def apply_grading_sheet(typst_path: Path, ods_path: Path, output_path: Path) -> 
             temp_scores_path,
             temp_typst_path,
             grade_config,
+            document_lang,
         )
 
         root = project_root(typst_path)
@@ -1293,11 +1945,19 @@ def gui() -> None:
     type=click.Path(),
     help="Output ODS file (default: <typst-file>_grading.ods)",
 )
-def generate(typst_file: Optional[str], students_csv: Optional[str], output: Optional[str]) -> None:
+@click.option(
+    "-e",
+    "--expectations",
+    is_flag=True,
+    default=False,
+    help="Create columns for each individual expectation instead of task-level aggregates",
+)
+def generate(typst_file: Optional[str], students_csv: Optional[str], output: Optional[str], expectations: bool) -> None:
     """
     Generate an ODS grading sheet from an assessio Typst document.
 
     If no files are passed, fzf is used for interactive selection.
+    Use --expectations to create columns for each individual expectation.
     """
 
     typst_path = (
@@ -1314,11 +1974,18 @@ def generate(typst_file: Optional[str], students_csv: Optional[str], output: Opt
     output_path = Path(output).resolve() if output else default_generate_output(typst_path)
 
     try:
-        summary = generate_grading_sheet(typst_path, csv_path, output_path)
-        click.echo(f"Created ODS grading sheet: {summary['output_file']}")
-        click.echo(f"  - {summary['students']} students")
-        click.echo(f"  - {summary['score_entries']} score columns")
-        click.echo(f"  - {summary['max_points']} maximum points")
+        if expectations:
+            summary = generate_grading_sheet_expectations(typst_path, csv_path, output_path)
+            click.echo(f"Created ODS grading sheet: {summary['output_file']}")
+            click.echo(f"  - {summary['students']} students")
+            click.echo(f"  - {summary['expectations']} expectation columns")
+            click.echo(f"  - {summary['max_points']} maximum points")
+        else:
+            summary = generate_grading_sheet(typst_path, csv_path, output_path)
+            click.echo(f"Created ODS grading sheet: {summary['output_file']}")
+            click.echo(f"  - {summary['students']} students")
+            click.echo(f"  - {summary['score_entries']} score columns")
+            click.echo(f"  - {summary['max_points']} maximum points")
 
     except Exception as exc:
         click.echo(f"Error: {format_cli_error(exc)}", err=True)
@@ -1336,13 +2003,21 @@ def generate(typst_file: Optional[str], students_csv: Optional[str], output: Opt
     type=click.Path(),
     help="Output PDF file (default: <typst-file-basename>_all.pdf)",
 )
-def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optional[str]) -> None:
+@click.option(
+    "-e",
+    "--expectations",
+    is_flag=True,
+    default=False,
+    help="Parse an expectation-level ODS file (with individual expectation columns)",
+)
+def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optional[str], expectations: bool) -> None:
     """
     Apply an ODS grading sheet and compile all student-specific rubrics.
 
     The command reads the spreadsheet, creates temporary student and score files,
     builds a small wrapper document around the original Typst source, and
     compiles the final PDF.
+    Use --expectations if the ODS has individual expectation columns.
     """
 
     typst_path = (
@@ -1359,7 +2034,53 @@ def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optiona
     output_path = Path(output).resolve() if output else default_apply_output(typst_path)
 
     try:
-        summary = apply_grading_sheet(typst_path, ods_path, output_path)
+        if expectations:
+            # Force expectation-level parsing
+            students_data = parse_ods_students_expectations(ods_path, typst_path)
+            grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
+            
+            # Get the assessio package directory
+            assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
+            
+            # Create temporary files in the assessio package directory
+            temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
+            temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
+            
+            with open(typst_path, "r", encoding="utf-8") as handle:
+                typst_content = handle.read()
+            
+            assessio_import_target = find_assessio_import_target(typst_content)
+            document_lang = extract_document_language(typst_content)
+            temp_typst_path = typst_path.parent / f".{typst_path.stem}_tmp.typ"
+            create_apply_wrapper(
+                assessio_import_target,
+                typst_path,
+                temp_csv_path,
+                temp_scores_path,
+                temp_typst_path,
+                grade_config,
+                document_lang,
+            )
+            
+            root = project_root(typst_path)
+            compile_cmd = [
+                TYPST_CMD,
+                "compile",
+                "--root",
+                str(root),
+                str(temp_typst_path.resolve()),
+                str(output_path),
+            ]
+            run_command(compile_cmd, "Compilation failed")
+            
+            summary = {
+                "output_file": output_path,
+                "rubrics": len(students_data),
+                "typst_file": typst_path,
+                "grading_file": ods_path,
+            }
+        else:
+            summary = apply_grading_sheet(typst_path, ods_path, output_path)
         click.echo(f"Created PDF: {summary['output_file']}")
         click.echo(f"  - {summary['rubrics']} rubrics generated")
 
