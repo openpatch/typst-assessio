@@ -112,6 +112,10 @@
     en: "pts.",
     de: "Punkte",
   ),
+  points_suffix_singular: (
+    en: "pt.",
+    de: "Punkt",
+  ),
   criterion_header: (
     en: "Criterion: The student ...",
     de: "Anforderung: Der Prüfling ...",
@@ -139,6 +143,10 @@
   grouped_task_label: (
     en: number => "Task " + str(number),
     de: number => "Teilaufgabe " + str(number),
+  ),
+  part_label: (
+    en: part => "Part " + str(part) + ")",
+    de: part => "Teilaufgabe " + str(part) + ")",
   ),
   elective_tasks_title: (
     en: "Elective tasks",
@@ -223,6 +231,7 @@
     elective_task_heading: _resolve-i18n(map.elective_task_heading, lang, region),
     alternative_expectation: _resolve-i18n(map.alternative_expectation, lang, region),
     points_suffix: _resolve-i18n(map.points_suffix, lang, region),
+    points_suffix_singular: _resolve-i18n(map.points_suffix_singular, lang, region),
     criterion_header: _resolve-i18n(map.criterion_header, lang, region),
     points_header: _resolve-i18n(map.points_header, lang, region),
     score_header: _resolve-i18n(map.score_header, lang, region),
@@ -230,6 +239,7 @@
     rubric_title: _resolve-i18n(map.rubric_title, lang, region),
     task_label: _resolve-i18n(map.task_label, lang, region),
     grouped_task_label: _resolve-i18n(map.grouped_task_label, lang, region),
+    part_label: _resolve-i18n(map.part_label, lang, region),
     elective_tasks_title: _resolve-i18n(map.elective_tasks_title, lang, region),
     elective_task_label: _resolve-i18n(map.elective_task_label, lang, region),
     counted_tasks_note: _resolve-i18n(map.counted_tasks_note, lang, region),

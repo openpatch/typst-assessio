@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -lt 1 ]; then
+  printf 'Usage: %s <cli-command> [args...]\n' "$0" >&2
+  exit 1
+fi
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/.." && pwd)"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/assessio-grade-rounding-test-XXXXXX")"
+
+cleanup() {
+  rm -rf "$tmp_dir"
+}
+
+trap cleanup EXIT
+
+"$@" generate "$repo_root/tests/fixtures/grade-rounding.typ" "$repo_root/examples/students.tsv" -o "$tmp_dir/grade-rounding.ods"
+
+python3 - "$tmp_dir/grade-rounding.ods" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+ns = {"table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0"}
+with ZipFile(sys.argv[1]) as archive:
+    document = ET.fromstring(archive.read("content.xml"))
+rows = document.findall(".//table:table-row", ns)
+student_cells = rows[2].findall("table:table-cell", ns)
+formula_key = f"{{{ns['table']}}}formula"
+grade_formula = student_cells[-1].get(formula_key)
+percent_formula = student_cells[-2].get(formula_key)
+total_cell = re.search(r"\[\.[A-Z]+\d+\]", percent_formula).group()
+expected = "of:="
+for grade, percentage in [
+    ("sehr gut", 92), ("gut", 79), ("befriedigend", 64),
+    ("ausreichend", 50), ("mangelhaft", 25),
+]:
+    expected += f'IF({total_cell}>=ROUND(37*{percentage}/100;0);"{grade}";'
+expected += '"ungenügend"' + ")" * 5
+assert grade_formula == expected, grade_formula
+PY

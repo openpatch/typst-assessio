@@ -31,6 +31,8 @@ grep -q '^assessio: gui-mode$' "$tmp_dir/gui.txt"
 ASSESSIO_GUI_TEST_MODE=1 "${cli_cmd[@]}" gui >"$tmp_dir/gui-command.txt"
 grep -q '^assessio: gui-mode$' "$tmp_dir/gui-command.txt"
 
+bash "$script_dir/test-grade-rounding" "${cli_cmd[@]}"
+
 (
   cd "$repo_root"
   "${cli_cmd[@]}" generate examples/basic.typ examples/students.tsv -o "$tmp_dir/relative.ods"

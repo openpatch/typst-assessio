@@ -16,6 +16,10 @@
 #let elective-groups-state = state("elective-groups", ())
 #let elective-expectations-state = state("elective-expectations", ())
 
+// Optional task titles, keyed by the task number as string
+#let task-titles-state = state("task-titles", (:))
+#let elective-task-titles-state = state("elective-task-titles", (:))
+
 // Global counter for document order (advanced by task/elective-task)
 #let _doc-order = state("_doc-order", 0)
 
@@ -28,6 +32,10 @@
 #let _elective-current-part = state("_elective-current-part", none)
 #let _assessio-render-suppressed = state("_assessio-render-suppressed", false)
 
+// Grading system and scale actually used by the document. Set by
+// show-grade-table and assessio-export; none means "built-in default".
+#let _grade-config-state = state("assessio-grade-config", none)
+
 #let reset-assessment-state() = {
   expectations-state.update(_ => ())
   additional-expectations-state.update(_ => ())
@@ -35,6 +43,8 @@
   task-groups-state.update(_ => ())
   elective-groups-state.update(_ => ())
   elective-expectations-state.update(_ => ())
+  task-titles-state.update(_ => (:))
+  elective-task-titles-state.update(_ => (:))
   _doc-order.update(_ => 0)
   _current-task.update(_ => none)
   _current-part.update(_ => none)
@@ -43,6 +53,7 @@
   _elective-current-task.update(_ => none)
   _elective-current-part.update(_ => none)
   _assessio-render-suppressed.update(_ => false)
+  _grade-config-state.update(_ => none)
 }
 
 #let set-assessio-render-suppressed(suppressed: true) = {
@@ -75,7 +86,172 @@
 
 // -- Internal helpers ---------------------------------------------------------
 
-#let _expectation-impl(st, export-st, group, task, part, points, label, description) = {
+#let _resolved-grade-scale(grading-system, scale, lang: none) = {
+  let resolved-lang = if lang != none { lang } else { "en" }
+  if scale != none {
+    scale
+  } else if grading-system == "points" {
+    if resolved-lang == "de" { german-grade-points-scale } else { standard-grade-points-scale }
+  } else {
+    if resolved-lang == "de" { german-grade-scale } else { standard-grade-scale }
+  }
+}
+
+// The grading system and scale the document actually uses (requires context).
+#let _grade-config-final(lang) = {
+  let cfg = _grade-config-state.final()
+  let system = if cfg != none { cfg.grading_system } else { "grades" }
+  let scale = if cfg != none { cfg.scale } else { none }
+  (grading_system: system, scale: _resolved-grade-scale(system, scale, lang: lang))
+}
+
+// Plain-text rendering of content, used for machine-readable exports.
+#let _plain-text(it) = {
+  if it == none {
+    ""
+  } else if type(it) == str {
+    it
+  } else if type(it) in (int, float, decimal) {
+    str(it)
+  } else if type(it) != content {
+    repr(it)
+  } else if it.func() == smartquote {
+    if it.at("double", default: true) { "\"" } else { "'" }
+  } else if repr(it.func()) in ("space", "linebreak", "parbreak") {
+    " "
+  } else if it.has("text") {
+    _plain-text(it.text)
+  } else if it.has("children") {
+    it.children.map(_plain-text).join()
+  } else if it.func() == math.frac {
+    _plain-text(it.num) + "/" + _plain-text(it.denom)
+  } else if it.func() == math.root {
+    "√" + _plain-text(it.radicand)
+  } else if it.has("base") {
+    let out = _plain-text(it.base)
+    if it.has("b") and it.b != none { out += "_" + _plain-text(it.b) }
+    if it.has("t") and it.t != none { out += "^" + _plain-text(it.t) }
+    out
+  } else if it.has("body") {
+    _plain-text(it.body)
+  } else if it.has("child") {
+    _plain-text(it.child)
+  } else {
+    ""
+  }
+}
+
+#let _text-or-none(it) = if it == none { none } else { _plain-text(it).trim() }
+
+#let _regular-score-key(e) = if e.part != none {
+  str(e.task) + str(e.part) + "." + str(e.idx)
+} else {
+  str(e.task) + "." + str(e.idx)
+}
+
+#let _elective-score-key(e) = "elective_" + str(e.task) + if e.part != none { str(e.part) } else { "" } + "." + str(e.idx)
+
+// Maximum points: regular + best counted elective tasks per group + additional.
+#let _max-points-of(expectations, elective-expectations, elective-groups, additional) = {
+  let total = if expectations.len() > 0 { expectations.map(e => e.points).sum() } else { 0 }
+  let additional-total = if additional.len() > 0 { additional.map(e => e.points).sum() } else { 0 }
+  let elective-total = 0
+  for group-id in elective-expectations.map(e => e.group).dedup() {
+    let group-expectations = elective-expectations.filter(e => e.group == group-id)
+    let meta = {
+      let m = elective-groups.filter(g => g.id == group-id)
+      if m.len() > 0 { m.at(0) } else { none }
+    }
+    let counted-tasks = if meta != none { meta.counted_tasks } else { 1 }
+    let sorted-points = group-expectations
+      .map(e => str(e.task))
+      .dedup()
+      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(e => e.points).sum())
+      .sorted()
+      .rev()
+    elective-total = (
+      elective-total
+        + if sorted-points.len() >= counted-tasks {
+          sorted-points.slice(0, counted-tasks).sum()
+        } else { sorted-points.sum() }
+    )
+  }
+  total + elective-total + additional-total
+}
+
+#let _grade-cutoffs(max-points, grade-scale) = grade-scale.map(entry => (
+  grade: entry.grade,
+  points: calc.round(max-points * entry.min / 100),
+))
+
+// Machine-readable description of the whole assessment (requires context).
+// Consumers: classi. Bump `format` on breaking changes.
+#let _assessio-manifest() = {
+  let lang = text.lang
+  let entry(e, kind-default, key-fn) = (
+    id: e.at("id", default: none),
+    kind: if e.at("kind", default: "regular") == "alternative" { "alternative" } else { kind-default },
+    task: str(e.task),
+    part: if e.part != none { str(e.part) } else { none },
+    group: if e.group != none { str(e.group) } else { none },
+    key: key-fn(e),
+    points: e.points,
+    description: _plain-text(e.description).trim(),
+    label: _text-or-none(e.label),
+    order: e.order,
+    idx: e.idx,
+  )
+  (
+    format: 1,
+    lang: lang,
+    expectations: expectations-state.final().map(e => entry(e, "regular", _regular-score-key))
+      + elective-expectations-state.final().map(e => entry(e, "elective", _elective-score-key)),
+    additional: additional-expectations-state.final().map(e => (
+      id: e.at("id", default: none),
+      key: "additional." + str(e.idx),
+      points: e.points,
+      description: _plain-text(e.description).trim(),
+      label: _text-or-none(e.label),
+      idx: e.idx,
+    )),
+    task_groups: task-groups-state.final().map(g => (id: g.id, label: _plain-text(g.label).trim())),
+    elective_groups: elective-groups-state.final().map(g => (
+      id: g.id,
+      label: _plain-text(g.label).trim(),
+      counted_tasks: g.counted_tasks,
+    )),
+    task_titles: {
+      let out = (:)
+      for (k, v) in task-titles-state.final() { out.insert(k, _plain-text(v).trim()) }
+      out
+    },
+    elective_task_titles: {
+      let out = (:)
+      for (k, v) in elective-task-titles-state.final() { out.insert(k, _plain-text(v).trim()) }
+      out
+    },
+    max_points: _max-points-of(
+      expectations-state.final(),
+      elective-expectations-state.final(),
+      elective-groups-state.final(),
+      additional-expectations-state.final(),
+    ),
+    grading: {
+      let cfg = _grade-config-final(lang)
+      let max-points = _max-points-of(
+        expectations-state.final(),
+        elective-expectations-state.final(),
+        elective-groups-state.final(),
+        additional-expectations-state.final(),
+      )
+      cfg + (cutoffs: _grade-cutoffs(max-points, cfg.scale))
+    },
+  )
+}
+
+#let _emit-manifest() = context [#metadata(_assessio-manifest()) <assessio-manifest>]
+
+#let _expectation-impl(st, export-st, group, task, part, points, label, description, id: none, kind: "regular") = {
   let order = _doc-order.get()
   st.update(old => {
     old.push((
@@ -87,6 +263,8 @@
       label: label,
       idx: old.len() + 1,
       order: order,
+      id: id,
+      kind: kind,
     ))
     old
   })
@@ -112,7 +290,7 @@
   ))
   let points = if matching.len() > 0 { matching.map(e => e.points).sum() } else { 0 }
   let g = if group != none { str(group) } else { none }
-  _expectation-impl(st, export-st, g, task, none, 0, none, (labels.alternative_expectation)(points))
+  _expectation-impl(st, export-st, g, task, none, 0, none, (labels.alternative_expectation)(points), kind: "alternative")
 }
 
 #let _show-points-impl(st, group, task, part) = context {
@@ -156,9 +334,13 @@
     }
   }
 
-  let parts = groups.values().map(arr => str(arr.sum()))
+  let sums = groups.values().map(arr => arr.sum())
+  let parts = sums.map(str)
 
-  align(right)[(#parts.join(" + ") #labels.points_suffix)]
+  // "1 Punkt", but "2 Punkte" and "1 + 2 Punkte"
+  let suffix = if sums == (1,) { labels.points_suffix_singular } else { labels.points_suffix }
+
+  align(right)[(#parts.join(" + ") #suffix)]
 }
 
 #let _task-impl(
@@ -166,19 +348,28 @@
   current-task,
   current-part,
   current-group,
+  titles-state,
   task-label,
   number,
   group,
+  title,
   body,
 ) = {
   _doc-order.update(n => n + 1)
+  _emit-manifest()
+  if title != none {
+    titles-state.update(old => {
+      old.insert(str(number), title)
+      old
+    })
+  }
   current-task.update(_ => number)
   current-part.update(_ => none)
   current-group.update(_ => if group != none { str(group) } else { none })
 
   context {
     block(width: 100%, inset: 0pt, [
-      #text(weight: "bold", size: 12pt)[#task-label #number]
+      #text(weight: "bold", size: 12pt)[#task-label #number#if title != none [: #title]]
       #v(0.5em)
       #body
     ])
@@ -191,31 +382,31 @@
 
 // -- Expectations -------------------------------------------------------------
 
-#let expectation(task: auto, part: auto, group: auto, points: 0, label: none, description) = context {
+#let expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, description) = context {
   let t = if task != auto { task } else { _current-task.get() }
   let p = if part != auto { part } else { _current-part.get() }
   let g = if group != auto { if group != none { str(group) } else { none } } else { _current-group.get() }
-  _expectation-impl(expectations-state, expectations-export, g, t, p, points, label, description)
+  _expectation-impl(expectations-state, expectations-export, g, t, p, points, label, description, id: id)
 }
 
 #let alternative-expectation(group: none, task: none) = {
   _alternative-expectation-impl(expectations-state, expectations-export, group, task)
 }
 
-#let elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, description) = context {
+#let elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, description) = context {
   let g = if group != auto { if group != none { str(group) } else { none } } else { _elective-current-group.get() }
   let t = if task != auto { task } else { _elective-current-task.get() }
   let p = if part != auto { part } else { _elective-current-part.get() }
-  _expectation-impl(elective-expectations-state, expectations-export, g, t, p, points, label, description)
+  _expectation-impl(elective-expectations-state, expectations-export, g, t, p, points, label, description, id: id)
 }
 
 #let elective-alternative-expectation(group: none, task: none) = {
   _alternative-expectation-impl(elective-expectations-state, expectations-export, group, task)
 }
 
-#let additional-expectation(points: 0, label: none, description) = {
+#let additional-expectation(points: 0, label: none, id: none, description) = {
   additional-expectations-state.update(old => {
-    old.push((description: description, points: points, label: label, idx: old.len() + 1))
+    old.push((description: description, points: points, label: label, idx: old.len() + 1, id: id))
     old
   })
 }
@@ -232,30 +423,34 @@
 
 // -- Tasks --------------------------------------------------------------------
 
-#let task(number, group: none, body) = context {
+#let task(number, group: none, title: none, body) = context {
   let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
   _task-impl(
     expectations-state,
     _current-task,
     _current-part,
     _current-group,
+    task-titles-state,
     labels.task_heading,
     number,
     group,
+    title,
     body,
   )
 }
 
-#let elective-task(number, group: none, body) = context {
+#let elective-task(number, group: none, title: none, body) = context {
   let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
   _task-impl(
     elective-expectations-state,
     _elective-current-task,
     _elective-current-part,
     _elective-current-group,
+    elective-task-titles-state,
     labels.elective_task_heading,
     number,
     group,
+    title,
     body,
   )
 }
@@ -304,7 +499,116 @@
 
 #let _rubric-label-cell(value) = if value != none { value } else { [] }
 
-#let _task-table(label, items, scores, score-key-fn, mode: "points") = context {
+// One table per part, as on the marking sheet of the NRW Abitur: the
+// expectations of a part are numbered from 1, each table ends with the part's
+// own total, and the task's total follows the last part.
+#let _part-tables(label, items, scores, score-key-fn, mode: "points") = context {
+  let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
+  let resolved-mode = _resolve-rubric-mode(mode)
+
+  let score-of = e => {
+    let k = score-key-fn(e)
+    if scores != none and k in scores { str(scores.at(k)) } else { "" }
+  }
+  let sum-of = its => {
+    if scores != none {
+      let s = 0
+      for e in its {
+        let k = score-key-fn(e)
+        if k in scores {
+          let val = scores.at(k)
+          if val != "" and val != none { s = s + float(val) }
+        }
+      }
+      [*#s*]
+    } else { [] }
+  }
+  let points-of = its => if its.len() > 0 { its.map(e => e.points).sum() } else { 0 }
+
+  let columns = if resolved-mode == "all" {
+    (auto, 1fr, 3em, 3em, 3em)
+  } else if resolved-mode == "label" {
+    (auto, 1fr, 3em)
+  } else {
+    (auto, 1fr, 3em, 3em)
+  }
+  let aligns = if resolved-mode == "all" {
+    (center, left, center, center, center)
+  } else if resolved-mode == "label" {
+    (center, left, center)
+  } else {
+    (center, left, center, center)
+  }
+  let header = if resolved-mode == "all" {
+    ([], [*#labels.criterion_header*], [*#labels.label_header*], [*#labels.points_header*], [*#labels.score_header*])
+  } else if resolved-mode == "label" {
+    ([], [*#labels.criterion_header*], [*#labels.label_header*])
+  } else {
+    ([], [*#labels.criterion_header*], [*#labels.points_header*], [*#labels.score_header*])
+  }
+  // The total spans every column before the points column.
+  let total-row = (caption, its) => if resolved-mode == "label" {
+    ()
+  } else {
+    (
+      table.cell(colspan: columns.len() - 2, align: left)[*#(labels.total_label)(caption)*],
+      [*#points-of(its)*],
+      sum-of(its),
+    )
+  }
+
+  let parts = items.map(e => e.part).dedup()
+
+  block(width: 100%, inset: (top: 0.5em, bottom: 0.5em), breakable: true, {
+    block(sticky: true, below: 0.65em, text(weight: "bold")[#label])
+    set table.cell(breakable: false)
+
+    for part in parts {
+      let its = items.filter(e => e.part == part)
+      // Expectations attached to the task itself, not to a part, keep the task's name.
+      let caption = if part != none { (labels.part_label)(part) } else { label }
+      block(sticky: true, above: 0.9em, below: 0.45em, text(weight: "bold")[#caption])
+      table(
+        columns: columns,
+        align: aligns,
+        stroke: 0.5pt,
+        inset: 8pt,
+        table.header(..header),
+        ..its
+          .enumerate()
+          .map(((i, e)) => {
+            let nr = str(i + 1)
+            let pts = if e.points != 0 { str(e.points) } else { "" }
+            if resolved-mode == "all" {
+              (nr, e.description, _rubric-label-cell(e.label), pts, score-of(e))
+            } else if resolved-mode == "label" {
+              (nr, e.description, _rubric-label-cell(e.label))
+            } else {
+              (nr, e.description, pts, score-of(e))
+            }
+          })
+          .flatten(),
+        ..total-row(caption, its),
+      )
+    }
+
+    if parts.len() > 1 and resolved-mode != "label" {
+      v(0.3em)
+      table(
+        columns: columns,
+        align: aligns,
+        stroke: 1pt,
+        inset: 8pt,
+        ..total-row(label, items),
+      )
+    }
+  })
+}
+
+#let _task-table(label, items, scores, score-key-fn, mode: "points", split-parts: false) = context {
+  if split-parts and items.any(e => e.part != none) {
+    return _part-tables(label, items, scores, score-key-fn, mode: mode)
+  }
   let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
   let resolved-mode = _resolve-rubric-mode(mode)
   let task-points = if items.len() > 0 { items.map(e => e.points).sum() } else { 0 }
@@ -321,8 +625,12 @@
       [*#s*]
     } else { [] }
   }
-  block(width: 100%, inset: (top: 0.5em, bottom: 0.5em), breakable: false, [
-    #text(weight: "bold", size: 11pt)[#label]
+  // A task with many expectations can be taller than a page, so the table must
+  // be allowed to break. The label stays with the first rows, the header row
+  // repeats on every page, and a single expectation is never split.
+  block(width: 100%, inset: (top: 0.2em, bottom: 0.2em), breakable: true, [
+    #block(sticky: true, below: 0.65em, text(weight: "bold")[#label])
+    #set table.cell(breakable: false)
     #table(
       columns: if resolved-mode == "all" {
         (auto, 1fr, 3em, 3em, 3em)
@@ -340,24 +648,27 @@
       },
       stroke: 0.5pt,
       inset: 8pt,
-      ..if resolved-mode == "all" {
+      table.header(..if resolved-mode == "all" {
         ([], [*#labels.criterion_header*], [*#labels.label_header*], [*#labels.points_header*], [*#labels.score_header*])
       } else if resolved-mode == "label" {
         ([], [*#labels.criterion_header*], [*#labels.label_header*])
       } else {
         ([], [*#labels.criterion_header*], [*#labels.points_header*], [*#labels.score_header*])
-      },
+      }),
       ..items
-        .map(e => {
+        .enumerate()
+        .map(((i, e)) => {
           let k = score-key-fn(e)
           let sv = if scores != none and k in scores { str(scores.at(k)) } else { "" }
           if e.part != none {
+            // Name the part only where it begins, not on every expectation of it.
+            let part = if i > 0 and items.at(i - 1).part == e.part { [] } else { e.part }
             if resolved-mode == "all" {
-              (e.part, e.description, _rubric-label-cell(e.label), if e.points != 0 { str(e.points) } else { "" }, sv)
+              (part, e.description, _rubric-label-cell(e.label), if e.points != 0 { str(e.points) } else { "" }, sv)
             } else if resolved-mode == "label" {
-              (e.part, e.description, _rubric-label-cell(e.label))
+              (part, e.description, _rubric-label-cell(e.label))
             } else {
-              (e.part, e.description, if e.points != 0 { str(e.points) } else { "" }, sv)
+              (part, e.description, if e.points != 0 { str(e.points) } else { "" }, sv)
             }
           } else {
             if resolved-mode == "all" {
@@ -452,7 +763,7 @@
       let has-score = false
 
       for e in group-expectations.filter(e => str(e.task) == task-number) {
-        let key = "elective_" + str(e.task) + if e.part != none { str(e.part) } else { "" }
+        let key = "elective_" + str(e.task) + if e.part != none { str(e.part) } else { "" } + "." + str(e.idx)
         if key in scores {
           let val = scores.at(key)
           if val != "" and val != none {
@@ -480,22 +791,33 @@
   }
 }
 
-// -- Helper: resolve grade scale ------------------------------------------------
-
-#let _resolved-grade-scale(grading-system, scale, lang: none) = {
-  let resolved-lang = if lang != none { lang } else { "en" }
-  if scale != none {
-    scale
-  } else if grading-system == "points" {
-    if resolved-lang == "de" { german-grade-points-scale } else { standard-grade-points-scale }
-  } else {
-    if resolved-lang == "de" { german-grade-scale } else { standard-grade-scale }
-  }
-}
-
 // -- Rubric -------------------------------------------------------------------
 
-#let show-rubric(student-name: none, scores: none, mode: "points") = context {
+// Score of the additional expectations: per row ("additional.<idx>") or, as
+// before, one combined "additional" value.
+#let _additional-row-score(scores, e) = {
+  if scores == none { return none }
+  let key = "additional." + str(e.idx)
+  if key in scores { scores.at(key) } else if "additional" in scores { scores.at("additional") } else { none }
+}
+
+#let _additional-total-score(scores, additional) = {
+  if scores == none { return none }
+  let per-row = additional.filter(e => ("additional." + str(e.idx)) in scores)
+  if per-row.len() > 0 {
+    let s = 0
+    for e in per-row {
+      let val = scores.at("additional." + str(e.idx))
+      if val != "" and val != none { s = s + float(val) }
+    }
+    s
+  } else if "additional" in scores {
+    let val = scores.at("additional")
+    if val != "" and val != none { float(val) } else { none }
+  } else { none }
+}
+
+#let show-rubric(student-name: none, scores: none, mode: "points", split-parts: false) = context {
   if _assessio-render-suppressed.get() {
     return
   }
@@ -506,17 +828,21 @@
   let elective-expectations = elective-expectations-state.get()
   let task-groups = task-groups-state.get()
   let elective-groups = elective-groups-state.get()
+  let task-titles = task-titles-state.final()
+  let elective-task-titles = elective-task-titles-state.final()
+  // Append the optional task title to a rubric heading: "Task 3: Title"
+  let titled(label, titles, task-number) = if task-number in titles {
+    [#label: #titles.at(task-number)]
+  } else { label }
 
-  // Export metadata for CLI tools
-  let grade-scale = _resolved-grade-scale("grades", none, lang: text.lang)
+  // Export metadata for tools
+  let grade-config = _grade-config-final(text.lang)
   [#metadata(_query-score-entries()) <assessio-score-entries>]
-  [#metadata(grade-scale) <assessio-grade-scale>]
-  [#metadata((
-    grading_system: "grades",
-    scale: grade-scale,
-  )) <assessio-grade-config>]
+  [#metadata(grade-config.scale) <assessio-grade-scale>]
+  [#metadata(grade-config) <assessio-grade-config>]
+  _emit-manifest()
 
-  align(center)[#text(size: 14pt, weight: "bold")[#labels.rubric_title]]
+  align(center)[#text(weight: "bold")[#labels.rubric_title]]
 
   let blocks = ()
 
@@ -533,10 +859,10 @@
   for task-number in task-numbers.filter(task-number => task-to-group.at(task-number) == none) {
     let items = expectations.filter(e => str(e.task) == task-number)
     let min-order = items.map(e => e.order).fold(99999, (a, b) => calc.min(a, b))
-    let score-key = e => if e.part != none { str(e.task) + str(e.part) } else { str(e.task) }
+    let score-key = e => if e.part != none { str(e.task) + str(e.part) + "." + str(e.idx) } else { str(e.task) + "." + str(e.idx) }
     blocks.push((
       order: min-order,
-      content: _task-table((labels.task_label)(task-number), items, scores, score-key, mode: resolved-mode),
+      content: _task-table(titled((labels.task_label)(task-number), task-titles, task-number), items, scores, score-key, mode: resolved-mode, split-parts: split-parts),
     ))
   }
 
@@ -556,7 +882,7 @@
       if scores != none {
         let s = 0
         for e in group-expectations {
-          let k = if e.part != none { str(e.task) + str(e.part) } else { str(e.task) }
+          let k = if e.part != none { str(e.task) + str(e.part) + "." + str(e.idx) } else { str(e.task) + "." + str(e.idx) }
           if k in scores {
             let val = scores.at(k)
             if val != "" and val != none { s = s + float(val) }
@@ -566,18 +892,18 @@
       } else { [] }
     }
 
-    let score-key = e => if e.part != none { str(e.task) + str(e.part) } else { str(e.task) }
+    let score-key = e => if e.part != none { str(e.task) + str(e.part) + "." + str(e.idx) } else { str(e.task) + "." + str(e.idx) }
     let content = {
       if tasks-in-group.len() > 0 {
         let task-number = tasks-in-group.at(0)
         block(breakable: false, [
-          #align(center)[#text(weight: "bold", size: 11pt)[#group-label]]
+          #align(center)[#text(weight: "bold")[#group-label]]
           #v(0.3em)
-          #_task-table((labels.grouped_task_label)(task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode)
+          #_task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: split-parts)
         ])
       }
       for task-number in tasks-in-group.slice(1) {
-        _task-table((labels.grouped_task_label)(task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode)
+        _task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: split-parts)
       }
       if resolved-mode != "label" {
         table(
@@ -618,29 +944,27 @@
     } else { sorted-points.sum() }
 
     let min-order = group-expectations.map(e => e.order).fold(99999, (a, b) => calc.min(a, b))
-    let score-key = e => "elective_" + str(e.task) + if e.part != none { str(e.part) } else { "" }
+    let score-key = e => "elective_" + str(e.task) + if e.part != none { str(e.part) } else { "" } + "." + str(e.idx)
     let resolved-group-score = _elective-group-score(scores, group-id, group-expectations, counted-tasks)
     let group-score-value = if resolved-group-score != none { str(resolved-group-score) } else { "" }
 
     let content = {
       align(center)[
-        #text(weight: "bold", size: 11pt)[#group-label]
-        if resolved-mode != "label" {
+        #text(weight: "bold")[#group-label]
+        #if resolved-mode != "label" {
           linebreak()
-          text(
-            size: 9pt,
-            style: "italic",
-          )[#(labels.counted_tasks_note)(counted-tasks, tasks-in-group.len(), max-group-points)]
+          text(style: "italic")[#(labels.counted_tasks_note)(counted-tasks, tasks-in-group.len(), max-group-points)]
         }
       ]
       v(0.3em)
       for task-number in tasks-in-group {
         _task-table(
-          (labels.elective_task_label)(task-number),
+          titled((labels.elective_task_label)(task-number), elective-task-titles, task-number),
           group-expectations.filter(e => str(e.task) == task-number),
           scores,
           score-key,
           mode: resolved-mode,
+          split-parts: split-parts,
         )
       }
       if resolved-mode != "label" {
@@ -651,10 +975,7 @@
           inset: 8pt,
           table.cell(align: left)[
             *#(labels.total_label)(group-label)* #linebreak()
-            #text(
-              size: 9pt,
-              style: "italic",
-            )[#(labels.counted_score_note)(counted-tasks, tasks-in-group.len())]
+            #text(style: "italic")[#(labels.counted_score_note)(counted-tasks, tasks-in-group.len())]
           ],
           [*#max-group-points*],
           group-score-value,
@@ -675,7 +996,7 @@
   let additional = additional-expectations-state.get()
   if additional.len() > 0 {
     block(width: 100%, inset: (top: 0.5em, bottom: 0.5em), breakable: false, [
-      #text(weight: "bold", size: 11pt)[#labels.additional_expectations_title]
+      #text(weight: "bold")[#labels.additional_expectations_title]
       #table(
         columns: if resolved-mode == "all" { (1fr, 3em, 3em, 3em) } else if resolved-mode == "label" { (1fr, 3em) } else { (1fr, 3em, 3em) },
         align: if resolved-mode == "all" { (left, center, center, center) } else if resolved-mode == "label" { (left, center) } else { (left, center, center) },
@@ -690,7 +1011,8 @@
         },
         ..additional
           .map(e => {
-            let sv = if scores != none and "additional" in scores { str(scores.at("additional")) } else { "" }
+            let row-score = _additional-row-score(scores, e)
+            let sv = if row-score != none { str(row-score) } else { "" }
             if resolved-mode == "all" {
               (e.description, _rubric-label-cell(e.label), if e.points != 0 { str(e.points) } else { "" }, sv)
             } else if resolved-mode == "label" {
@@ -704,10 +1026,10 @@
           (
             table.cell(align: left)[*#labels.total_additional_label*],
             [*#additional.map(e => e.points).sum()*],
-            if scores != none and "additional" in scores {
-              let val = scores.at("additional")
-              if val != "" and val != none { [*#float(val)*] } else { [] }
-            } else { [] },
+            {
+              let total = _additional-total-score(scores, additional)
+              if total != none { [*#total*] } else { [] }
+            },
           )
         },
       )
@@ -753,7 +1075,7 @@
         if scores != none {
           let total-score = 0
           for e in expectations {
-            let k = if e.part != none { str(e.task) + str(e.part) } else { str(e.task) }
+            let k = if e.part != none { str(e.task) + str(e.part) + "." + str(e.idx) } else { str(e.task) + "." + str(e.idx) }
             if k in scores {
               let val = scores.at(k)
               if val != "" and val != none { total-score = total-score + float(val) }
@@ -771,9 +1093,9 @@
               total-score = total-score + group-score
             }
           }
-          if additional.len() > 0 and "additional" in scores {
-            let val = scores.at("additional")
-            if val != "" and val != none { total-score = total-score + float(val) }
+          if additional.len() > 0 {
+            let additional-score = _additional-total-score(scores, additional)
+            if additional-score != none { total-score = total-score + additional-score }
           }
           [*#total-score*]
         } else { [] }
@@ -791,15 +1113,12 @@
 
   let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
   
-  // Export metadata for CLI tools (in case show-rubric wasn't called)
-  let grade-scale = _resolved-grade-scale("grades", none, lang: text.lang)
+  // Export metadata for tools (in case show-rubric wasn't called)
+  let grade-config = _grade-config-final(text.lang)
   [#metadata(_query-score-entries()) <assessio-score-entries>]
-  [#metadata(grade-scale) <assessio-grade-scale>]
-  [#metadata((
-    grading_system: "grades",
-    scale: grade-scale,
-  )) <assessio-grade-config>]
-  
+  [#metadata(grade-config.scale) <assessio-grade-scale>]
+  [#metadata(grade-config) <assessio-grade-config>]
+
   v(1.5em)
   grid(
     columns: (1fr, 1fr),
@@ -825,6 +1144,7 @@
 // One function, clear name, no redundancy
 #let assessio-export(grading-system: "grades", scale: none, lang: "de") = {
   let grade-scale = _resolved-grade-scale(grading-system, scale, lang: lang)
+  _grade-config-state.update(_ => (grading_system: grading-system, scale: grade-scale))
 
   // Export everything needed by the CLI
   context {
@@ -848,7 +1168,7 @@
 
 // -- Grade table --------------------------------------------------------------
 
-#let show-grade-table(grading-system: "grades", scale: none) = context {
+#let _show-grade-table-impl(grading-system, scale, orientation) = context {
   if _assessio-render-suppressed.get() {
     return
   }
@@ -859,45 +1179,19 @@
   let elective-groups = elective-groups-state.get()
   let additional = additional-expectations-state.get()
 
-  let total = if expectations.len() > 0 { expectations.map(e => e.points).sum() } else { 0 }
-  let additional-total = if additional.len() > 0 { additional.map(e => e.points).sum() } else { 0 }
-
-  let elective-total = 0
-  let elective-group-ids = elective-expectations.map(e => e.group).dedup()
-  for group-id in elective-group-ids {
-    let group-expectations = elective-expectations.filter(e => e.group == group-id)
-    let meta = {
-      let m = elective-groups.filter(g => g.id == group-id)
-      if m.len() > 0 { m.at(0) } else { none }
-    }
-    let counted-tasks = if meta != none { meta.counted_tasks } else { 1 }
-    let sorted-points = group-expectations
-      .map(e => str(e.task))
-      .dedup()
-      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(e => e.points).sum())
-      .sorted()
-      .rev()
-    elective-total = (
-      elective-total
-        + if sorted-points.len() >= counted-tasks {
-          sorted-points.slice(0, counted-tasks).sum()
-        } else { sorted-points.sum() }
-    )
-  }
-
-  let max-points = total + elective-total + additional-total
+  let max-points = _max-points-of(expectations, elective-expectations, elective-groups, additional)
   let grade-scale = _resolved-grade-scale(grading-system, scale, lang: text.lang)
 
   v(1em)
-  block(breakable: false)[
-    #align(center)[#text(size: 12pt, weight: "bold")[#labels.grade_distribution_title]]
+  block(width: 100%, breakable: false)[
+    #align(center)[#text(weight: "bold")[#labels.grade_distribution_title]]
 
-    #let table-data = grade-scale.map(entry => (
-      grade: entry.grade,
-      points: calc.ceil(max-points * entry.min / 100),
-    ))
+    #let table-data = _grade-cutoffs(max-points, grade-scale)
 
     #if grading-system == "points" {
+      // Four tables side by side fit the page only below the text size.
+      set par(justify: false)
+      set text(size: 9pt)
       grid(
         columns: (1fr, 1fr, 1fr, 1fr), column-gutter: 1em,
         ..(
@@ -905,15 +1199,26 @@
           table-data.slice(4, 8),
           table-data.slice(8, 12),
           table-data.slice(12, 16),
-        ).map(group => text(size: 9pt, table(
+        ).map(group => table(
           columns: (auto, auto),
           align: (left, center),
           stroke: 0.5pt,
           inset: 6pt,
           [*#labels.grade_points_header*], [*#labels.at_least_header*],
           ..group.map(e => (e.grade, str(e.points))).flatten(),
-        )))
+        ))
       )
+    } else if orientation == "horizontal" {
+      align(center)[
+        #table(
+          columns: (auto,) + ((auto,) * table-data.len()),
+          align: center,
+          stroke: 0.5pt,
+          inset: 8pt,
+          table.header([*#labels.grade_header*], ..table-data.map(e => e.grade)),
+          [*#labels.at_least_header*], ..table-data.map(e => str(e.points)),
+        )
+      ]
     } else {
       table(
         columns: (auto, auto),
@@ -925,6 +1230,65 @@
       )
     }
   ]
+}
+
+#let show-grade-table(grading-system: "grades", scale: none, orientation: "vertical") = {
+  _grade-config-state.update(_ => (grading_system: grading-system, scale: scale))
+  _show-grade-table-impl(grading-system, scale, orientation)
+}
+
+// -- Rubric rendering for tools ------------------------------------------------
+//
+// Used by tools (classi) through a small wrapper document that includes the
+// assessment with rendering suppressed and then calls one of these. Both mark
+// the first rubric page with <assessio-rubric-start> (physical page number), so
+// the tool can drop the assessment pages with `typst compile --pages N-`.
+
+#let _mark-rubric-start() = {
+  pagebreak(weak: true)
+  context [#metadata(here().page()) <assessio-rubric-start>]
+}
+
+#let _resolve-render-config(grading-system, scale) = {
+  let cfg = _grade-config-final(text.lang)
+  (
+    grading_system: if grading-system == auto { cfg.grading_system } else { grading-system },
+    scale: if scale == auto { cfg.scale } else { _resolved-grade-scale(grading-system, scale, lang: text.lang) },
+  )
+}
+
+/// Unfilled rubric (Erwartungshorizont) followed by the grade table.
+#let render-blank-rubric(grading-system: auto, scale: auto, mode: "points", split-parts: false) = {
+  set-assessio-render-suppressed(suppressed: false)
+  _mark-rubric-start()
+  context {
+    let cfg = _resolve-render-config(grading-system, scale)
+    show-rubric(mode: mode, split-parts: split-parts)
+    _show-grade-table-impl(cfg.grading_system, cfg.scale, "vertical")
+  }
+}
+
+/// One filled rubric per student. `students` is an array of dictionaries
+/// `(name: str, scores: dictionary, grade: str or none)`; score keys are the
+/// per-expectation keys from <assessio-manifest> ("2a.3", "elective_3.1",
+/// "additional").
+#let render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false) = {
+  set-assessio-render-suppressed(suppressed: false)
+  _mark-rubric-start()
+  context {
+    let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
+    let cfg = _resolve-render-config(grading-system, scale)
+    for (i, student) in students.enumerate() {
+      if i > 0 { pagebreak() }
+      let name = student.at("name", default: "")
+      let scores = student.at("scores", default: (:))
+      let grade = student.at("grade", default: none)
+      block(width: 100%, below: 1em, text(size: 9pt)[#labels.page_name_label: #name])
+      show-rubric(student-name: name, scores: scores, mode: mode, split-parts: split-parts)
+      _show-grade-table-impl(cfg.grading_system, cfg.scale, "vertical")
+      show-final-grade-signature(student-name: name, grade: grade)
+    }
+  }
 }
 
 // -- Load students ------------------------------------------------------------

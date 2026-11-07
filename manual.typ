@@ -129,6 +129,15 @@ These part identifiers are used in rubric rows and score keys.
 `show-rubric()` renders the collected rubric tables and totals.
 
 `show-grade-table()` renders the grade distribution table from the current maximum score.
+Percentage cutoffs are rounded to the nearest whole point, with halves rounded up.
+For example, 92% of 37 points gives a cutoff of 34, while 50% gives 19.
+The ODS grading sheet uses the same rounded point cutoffs.
+
+With `orientation: "horizontal"` (grading system `"grades"` only) the table is
+transposed: the grades form one row, the point cutoffs the row below. This uses
+the page width instead of its height and leaves room to place the table beside
+`show-final-grade-signature()` or below a rubric on the same page.
+The default `orientation: "vertical"` keeps the previous layout.
 
 `show-final-grade-signature()` renders a final grade field and signature line.
 

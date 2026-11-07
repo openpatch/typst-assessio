@@ -47,7 +47,7 @@ Inside this repository, the bundled examples keep using relative imports such as
   #expectation(points: 1, [Gives the correct result.])
 ]
 
-#task(2)[
+#task(2, title: [Function values])[
   Evaluate the function values.
   #show-points(task: 2)
 
@@ -153,6 +153,7 @@ The most important translation keys are:
 - `elective_task_heading`
 - `alternative_expectation`
 - `points_suffix`
+- `points_suffix_singular` (used by `show-points` when a task or part is worth exactly 1 point)
 - `criterion_header`
 - `points_header`
 - `score_header`
@@ -245,8 +246,8 @@ Descriptions are passed as trailing content arguments:
 | `reset-assessment-state()` | Clear collected tasks, expectations, groups, and render state before defining a new assessment in the same document. |
 | `task-group(id, label: none)` | Register a group for regular tasks. |
 | `elective-group(id, label: none, counted-tasks: 1)` | Register a group for elective tasks and define how many tasks count. |
-| `task(number, group: none, body)` | Define a regular task block. |
-| `elective-task(number, group: none, body)` | Define an elective task block. |
+| `task(number, group: none, title: none, body)` | Define a regular task block. An optional `title` is shown after the number, both in the heading and in the rubric ("Task 2: Function values"). |
+| `elective-task(number, group: none, title: none, body)` | Define an elective task block; `title` works as for `task`. |
 | `subtask(letter, body)` | Define a nested part within the current task. |
 
 Notes:
@@ -260,11 +261,11 @@ Notes:
 
 | Function | Purpose |
 | --- | --- |
-| `expectation(task: auto, part: auto, group: auto, points: 0, label: none, description)` | Add a rubric row for a regular task. |
+| `expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, description)` | Add a rubric row for a regular task. |
 | `alternative-expectation(group: none, task: none)` | Add a zero-point row for an alternative correct solution. |
-| `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, description)` | Add a rubric row for an elective task. |
+| `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, description)` | Add a rubric row for an elective task. |
 | `elective-alternative-expectation(group: none, task: none)` | Add an alternative-solution row for elective tasks. |
-| `additional-expectation(points: 0, label: none, description)` | Add a rubric row outside any task. |
+| `additional-expectation(points: 0, label: none, id: none, description)` | Add a rubric row outside any task. |
 | `show-points(group: none, task: none, part: none)` | Show a point summary for matching regular expectations. |
 | `elective-show-points(group: none, task: none, part: none)` | Show a point summary for matching elective expectations. |
 
@@ -273,13 +274,14 @@ Notes:
 - `task: auto`, `part: auto`, and `group: auto` mean "inherit from the current context".
 - You can still pass `task:`, `part:`, or `group:` explicitly when defining expectations outside a task body.
 - `label:` adds an optional rubric category column value such as `AFB I`, `AFB II`, or `AFB III`.
+- `id:` gives an expectation a stable identifier for tools such as classi. It is not rendered. When you edit an exam after points were entered, expectations with an `id` keep their points even if their text or position changes.
 - `show-points` and `elective-show-points` sum the matching top-level parts and display them inline, such as `(2 + 3 pts.)`.
 
 ### Rendering
 
 | Function | Purpose |
 | --- | --- |
-| `show-rubric(student-name: none, scores: none, mode: "points")` | Render the collected rubric tables and totals. |
+| `show-rubric(student-name: none, scores: none, mode: "points", split-parts: false)` | Render the collected rubric tables and totals. |
 | `show-grade-table(grading-system: "grades", scale: none)` | Render a grade distribution table from the current maximum score. |
 | `show-final-grade-signature(student-name: none, grade: none)` | Render a final grade field and signature line. |
 
@@ -289,6 +291,10 @@ Notes:
 - `show-rubric(mode: "points")` keeps the current points-based layout.
 - `show-rubric(mode: "label")` shows only the expectation label column and hides points, score, and sum rows.
 - `show-rubric(mode: "all")` shows both `AFB` and points columns.
+- `show-rubric(split-parts: true)` gives every subtask its own table, as on the marking
+  sheet of the NRW Abitur: the expectations of a subtask are numbered from 1, each table
+  ends with "Total Part a)" ("Summe Teilaufgabe a)"), and the task's total follows the
+  last subtask. A task without subtasks keeps its single table.
 - `grading-system: "grades"` uses `standard-grade-scale`.
 - `grading-system: "points"` uses `standard-grade-points-scale`.
 - Pass `scale:` to override the default thresholds.
@@ -325,6 +331,9 @@ Both scales are tuples of entries shaped like:
 ```
 
 The `min` value is interpreted as a percentage of the computed maximum score.
+Point cutoffs are rounded to the nearest whole point, with halves rounded up:
+92% of 37 points is 34.04, so the cutoff is 34; 50% gives 18.5, rounded to 19.
+The ODS grading sheet uses the same rounded point cutoffs as the PDF grade table.
 
 If you call `#set-language(lang: "de")` and do not pass `scale:`, `assessio` automatically uses the German built-in scale that matches the selected `grading-system`.
 
@@ -366,20 +375,24 @@ The same `grading-system` and `scale` values can also be passed to `generate-wit
 
 `show-rubric` accepts a `scores` dictionary. The library looks up score values by key.
 
+Scores are entered per expectation. The key is the task, the part (if any), a dot,
+and the expectation's running number `idx` (counted separately for regular and
+elective expectations, in document order). `<assessio-manifest>` lists every key.
+
 ### Regular task keys
 
-Regular tasks use:
+Regular expectations use:
 
-- `"1"` for a task without parts,
-- `"2a"` for subtask `a` in task `2`,
-- `"2a.i"` for nested part `a.i` in task `2`.
+- `"1.1"` for the first expectation, in task `1` without parts,
+- `"2a.3"` for the third expectation, in subtask `a` of task `2`,
+- `"2a.i.4"` for an expectation in nested part `a.i` of task `2`.
 
 ### Elective task keys
 
-Elective task rows use:
+Elective expectations use:
 
-- `"elective_3"` for elective task `3`,
-- `"elective_4a"` for part `a` of elective task `4`.
+- `"elective_3.1"` for the first elective expectation, in elective task `3`,
+- `"elective_4a.2"` for one in part `a` of elective task `4`.
 
 Elective group totals use:
 
@@ -391,18 +404,19 @@ If an `elective_group_*` score is present, `assessio` uses it directly for the e
 
 Additional expectations use:
 
-- `"additional"`
+- `"additional.1"`, `"additional.2"`, … per additional expectation (`idx`), or
+- `"additional"` for one combined value (shown on every additional row).
 
 ### Example score dictionary
 
 ```typst
 #let scores = (
-  "1": 2,
-  "2a": 2,
-  "2b": 1,
-  "elective_3": 2,
-  "elective_group_G": 2,
-  "additional": 1,
+  "1.1": 1,
+  "1.2": 1,
+  "2a.3": 1,
+  "2b.5": 0.5,
+  "elective_3.1": 2,
+  "additional.1": 1,
 )
 
 #show-rubric(scores: scores)
@@ -454,7 +468,59 @@ Example:
 3. Add expectations and point summaries.
 4. Render `show-rubric()` and `show-grade-table()` for a blank master version, or call `generate-with-all-rubrics(...)` for per-student output.
 
-## Optional helper CLI
+## Tool integration
+
+Tools such as [classi](https://github.com/openpatch/classi) read an assessment and
+render rubrics through the `typst` CLI. This replaces the former helper CLI.
+The [tool integration guide](docs/tool-integration.md) describes the exchange
+step by step for your own tool, with classi as the reference implementation.
+
+### Manifest
+
+Every `task`/`elective-task` (and `show-rubric`) emits an `<assessio-manifest>`
+metadata element describing the whole assessment, independent of how the document
+imports assessio:
+
+```sh
+typst eval --root . --in exam.typ 'query(<assessio-manifest>).first().value'
+```
+
+It contains `format` (currently `1`), `lang`, `expectations` (with `kind`
+`regular`/`elective`/`alternative`, `task`, `part`, `group`, score `key`, `points`,
+plain-text `description`, `label`, `id`), `additional`, `task_groups`,
+`elective_groups` (with `counted_tasks`), `task_titles`, `elective_task_titles`, and
+`grading` – the grading system and scale actually used by `show-grade-table` (or
+`assessio-export`), falling back to the built-in scale for the document language.
+
+### Rendering rubrics from a tool
+
+| Function | Purpose |
+| --- | --- |
+| `render-blank-rubric(grading-system: auto, scale: auto, mode: "points", split-parts: false)` | Unfilled rubric followed by the grade table. |
+| `render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false)` | One filled rubric per student: `(name: str, scores: dictionary, grade: str or none)`. |
+
+Both start on a new page and mark it with `<assessio-rubric-start>`. A tool writes
+a small wrapper next to the exam, includes the exam with rendering suppressed, and
+drops the exam pages:
+
+```typst
+#import "@preview/assessio:0.1.0": set-assessio-render-suppressed, render-student-rubrics
+#let data = json(bytes(sys.inputs.at("assessio-data")))
+#set text(lang: data.lang)
+#set-assessio-render-suppressed()
+#include "exam.typ"
+#render-student-rubrics(data.students, grading-system: data.grading_system, scale: data.scale)
+```
+
+```sh
+start=$(typst eval --in wrapper.typ --input assessio-data="$json" 'query(<assessio-rubric-start>).first().value')
+typst compile --pages "$start-" --input assessio-data="$json" wrapper.typ rubrics.pdf
+```
+
+## Optional helper CLI (deprecated)
+
+The helper CLI is superseded by the tool integration above and will be removed.
+
 
 For convenience, the repository contains `extra/assessio`, an optional desktop-and-CLI helper for `assessio` documents.
 

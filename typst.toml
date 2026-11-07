@@ -15,6 +15,8 @@ exclude = [
   "extra/**",
   "examples",
   "examples/**",
+  "docs",
+  "docs/**",
   ".github",
   ".github/**",
   ".gitignore",

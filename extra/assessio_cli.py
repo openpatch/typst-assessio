@@ -652,16 +652,17 @@ def select_with_fzf(patterns: List[str], description: str) -> Path:
 # ============================================================================
 
 
-def create_grade_formula(percent_cell_ref: str, grade_scale: List[GradeLevel]) -> str:
-    """Creates an OpenDocument formula for grade calculation."""
+def create_grade_formula(
+    points_cell_ref: str, grade_scale: List[GradeLevel], max_points: float
+) -> str:
+    """Grades against whole-point cutoffs rounded like the Typst grade table."""
 
     formula = "of:="
 
     for index, grade_level in enumerate(grade_scale):
-        min_decimal = grade_level.min / 100
-
         if index < len(grade_scale) - 1:
-            formula += f'IF({percent_cell_ref}>={min_decimal};"{grade_level.grade}";'
+            cutoff = f"ROUND({max_points:g}*{grade_level.min:g}/100;0)"
+            formula += f'IF({points_cell_ref}>={cutoff};"{grade_level.grade}";'
         else:
             formula += f'"{grade_level.grade}"'
             formula += ")" * (len(grade_scale) - 1)
@@ -761,9 +762,7 @@ def create_student_row(
     cell.addElement(P(text="0%"))
     row.addElement(cell)
 
-    percent_col = spreadsheet_column_label(num_score_entries + 3)
-    percent_cell = f"[.{percent_col}{row_index}]"
-    grade_formula = create_grade_formula(percent_cell, grade_scale)
+    grade_formula = create_grade_formula(f"[.{sum_col}{row_index}]", grade_scale, max_points)
     cell = TableCell(stylename="GradeStyle", valuetype="string", formula=grade_formula)
     cell.addElement(P(text=""))
     row.addElement(cell)
@@ -797,8 +796,8 @@ def create_expectation_level_ods_grading_sheet(
     # - Percentage
     # - Grade
     
-    # Get unique task numbers for task total columns
-    unique_tasks = sorted(set(exp.task for exp in expectations))
+    # Get unique task+part combinations for task total columns
+    unique_task_parts = sorted(set(f"{exp.task}{exp.part if exp.part else ''}" for exp in expectations))
     
     doc = OpenDocumentSpreadsheet()
     style_manager = ODSStyleManager(doc)
@@ -810,7 +809,7 @@ def create_expectation_level_ods_grading_sheet(
     table.addElement(TableColumn(stylename="ColName"))
     for exp in expectations:
         table.addElement(TableColumn(stylename="ColPoints"))
-    for _ in unique_tasks:
+    for _ in unique_task_parts:
         table.addElement(TableColumn(stylename="ColTotal"))
     table.addElement(TableColumn(stylename="ColTotal"))  # Overall total
     table.addElement(TableColumn(stylename="ColPercent"))
@@ -819,6 +818,7 @@ def create_expectation_level_ods_grading_sheet(
     max_points = sum(entry.points for entry in score_entries)
 
     # Create header rows
+    # Row 1: Expectation names (1-1, 1-2, etc.) + Task Sum columns + Σ, %, Grade
     header_row1 = TableRow(stylename="HeaderRowStyle")
     
     # Name column
@@ -826,99 +826,71 @@ def create_expectation_level_ods_grading_sheet(
     cell.addElement(P(text="Name"))
     header_row1.addElement(cell)
     
-    # Expectation columns
-    for exp in expectations:
+    # Expectation columns with names like "1-1", "1-2", "2a-3", etc. (global numbering)
+    for idx, exp in enumerate(expectations, start=1):
         cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        # Use the point value as the column header
-        label = str(int(exp.points)) if exp.points == int(exp.points) else str(exp.points)
+        part_str = exp.part if exp.part else ""
+        label = f"{exp.task}{part_str}-{idx}"
         cell.addElement(P(text=label))
         header_row1.addElement(cell)
     
-    # Task total columns
-    for task in unique_tasks:
+    # Task Sum columns
+    for task_part in unique_task_parts:
         cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        cell.addElement(P(text=f"T{task}"))
+        cell.addElement(P(text=f"Task {task_part} Sum"))
         header_row1.addElement(cell)
     
     # Overall total, percent, grade
-    for label in ["Total", "%", "Grade"]:
+    for label in ["Σ", "%", "Grade"]:
         cell = TableCell(stylename="HeaderStyle", valuetype="string")
         cell.addElement(P(text=label))
         header_row1.addElement(cell)
     
     table.addElement(header_row1)
     
-    # Second header row with expectation identifiers
+    # Row 2: Max points
     header_row2 = TableRow(stylename="HeaderRowStyle")
     
     cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
-    cell.addElement(P(text="Task"))
+    cell.addElement(P(text="Max points"))
     header_row2.addElement(cell)
-    
-    # Expectation identifiers (task.part)
-    for exp in expectations:
-        cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        label = f"{exp.task}{exp.part if exp.part else ''}"
-        cell.addElement(P(text=label))
-        header_row2.addElement(cell)
-    
-    # Task total columns
-    for task in unique_tasks:
-        cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        cell.addElement(P(text=f"T{task}"))
-        header_row2.addElement(cell)
-    
-    # Total, %, Grade
-    for label in ["Total", "%", "Grade"]:
-        cell = TableCell(stylename="HeaderStyle", valuetype="string")
-        cell.addElement(P(text=label))
-        header_row2.addElement(cell)
-    
-    table.addElement(header_row2)
-    
-    # Third header row with max points
-    header_row3 = TableRow(stylename="HeaderRowStyle")
-    
-    cell = TableCell(stylename="NameHeaderStyle", valuetype="string")
-    cell.addElement(P(text="Max"))
-    header_row3.addElement(cell)
     
     # Max points for each expectation
     for exp in expectations:
         cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(exp.points))
         cell.addElement(P(text=str(exp.points)))
-        header_row3.addElement(cell)
+        header_row2.addElement(cell)
     
-    # Max points for each task
+    # Max points for each task+part
     task_max_points = {}
     for entry in score_entries:
         task_max_points[entry.key] = entry.points
     
-    for task in unique_tasks:
-        task_key = str(task)
-        max_pts = task_max_points.get(task_key, 0)
-        # Also check for subtasks
-        for entry in score_entries:
-            if str(entry.key).startswith(task_key):
-                max_pts += entry.points
+    for task_part in unique_task_parts:
+        # For task+part combinations, sum up the points from individual expectations
+        max_pts = 0
+        for exp in expectations:
+            exp_key = f"{exp.task}{exp.part if exp.part else ''}"
+            if exp_key == task_part:
+                max_pts += exp.points
         cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_pts))
         cell.addElement(P(text=str(max_pts)))
-        header_row3.addElement(cell)
+        header_row2.addElement(cell)
     
     # Overall max points
     cell = TableCell(stylename="HeaderStyle", valuetype="float", value=str(max_points))
     cell.addElement(P(text=str(max_points)))
-    header_row3.addElement(cell)
+    header_row2.addElement(cell)
     
     cell = TableCell(stylename="HeaderStyle", valuetype="string")
     cell.addElement(P(text="100"))
-    header_row3.addElement(cell)
+    header_row2.addElement(cell)
     
     cell = TableCell(stylename="HeaderStyle", valuetype="string")
     cell.addElement(P(text=""))
-    header_row3.addElement(cell)
+    header_row2.addElement(cell)
     
-    table.addElement(header_row3)
+    table.addElement(header_row2)
 
     # Create student rows
     start_row = 4
@@ -926,7 +898,7 @@ def create_expectation_level_ods_grading_sheet(
         row = create_expectation_level_student_row(
             student=student,
             expectations=expectations,
-            unique_tasks=unique_tasks,
+            unique_task_parts=unique_task_parts,
             score_entries=score_entries,
             max_points=max_points,
             grade_scale=grade_scale,
@@ -949,7 +921,7 @@ def create_expectation_level_ods_grading_sheet(
 def create_expectation_level_student_row(
     student: Student,
     expectations: List[Expectation],
-    unique_tasks: List[int],
+    unique_task_parts: List[str],
     score_entries: List[ScoreEntry],
     max_points: float,
     grade_scale: List[GradeLevel],
@@ -973,13 +945,14 @@ def create_expectation_level_student_row(
     
     # Task total cells with formulas
     task_start_col = exp_start_col + len(expectations)
-    task_col_map = {task: task_start_col + idx for idx, task in enumerate(unique_tasks)}
+    task_col_map = {task_part: task_start_col + idx for idx, task_part in enumerate(unique_task_parts)}
     
-    for task in unique_tasks:
-        # Find all expectation columns for this task
+    for task_part in unique_task_parts:
+        # Find all expectation columns for this task+part
         exp_cols_for_task = []
         for idx, exp in enumerate(expectations):
-            if exp.task == task:
+            exp_key = f"{exp.task}{exp.part if exp.part else ''}"
+            if exp_key == task_part:
                 exp_cols_for_task.append(spreadsheet_column_label(exp_start_col + idx))
         
         if exp_cols_for_task:
@@ -989,7 +962,7 @@ def create_expectation_level_student_row(
         else:
             sum_formula = "of:=0"
         
-        cell = TableCell(stylename="TotalStyle", valuetype="float", formula=sum_formula)
+        cell = TableCell(stylename="TotalStyle", valuetype="float", value="0", formula=sum_formula)
         cell.addElement(P(text="0"))
         row.addElement(cell)
     
@@ -1001,24 +974,19 @@ def create_expectation_level_student_row(
     else:
         sum_formula = "of:=0"
     
-    total_col = spreadsheet_column_label(task_start_col + len(unique_tasks))
-    cell = TableCell(stylename="TotalStyle", valuetype="float", formula=sum_formula)
+    total_col = spreadsheet_column_label(task_start_col + len(unique_task_parts))
+    cell = TableCell(stylename="TotalStyle", valuetype="float", value="0", formula=sum_formula)
     cell.addElement(P(text="0"))
     row.addElement(cell)
     
     # Percentage formula
     percent_formula = f"of:=[.{total_col}{row_index}]/{max_points}"
-    cell = TableCell(stylename="TotalStyle", valuetype="percentage", formula=percent_formula)
+    cell = TableCell(stylename="TotalStyle", valuetype="percentage", value="0", formula=percent_formula)
     cell.addElement(P(text="0%"))
     row.addElement(cell)
     
-    # Grade formula
-    # total_col is something like "B", "AA", etc.
-    # We need the next column after total for percent, and after that for grade
-    total_col_idx = spreadsheet_column_index(total_col)
-    percent_col = spreadsheet_column_label(total_col_idx + 1)
-    percent_cell = f"[.{percent_col}{row_index}]"
-    grade_formula = create_grade_formula(percent_cell, grade_scale)
+    # Grade against the same rounded point cutoffs as the PDF table.
+    grade_formula = create_grade_formula(f"[.{total_col}{row_index}]", grade_scale, max_points)
     cell = TableCell(stylename="GradeStyle", valuetype="string", formula=grade_formula)
     cell.addElement(P(text=""))
     row.addElement(cell)
@@ -1038,8 +1006,14 @@ def get_row_values(row: odf_table.TableRow) -> List[str]:
     cells = row.getElementsByType(odf_table.TableCell)
 
     for cell in cells:
-        paragraphs = cell.getElementsByType(odf_text.P)
-        cell_value = " ".join(str(paragraph) for paragraph in paragraphs) if paragraphs else ""
+        # First try to get the value attribute (for cells with formulas or numeric values)
+        value_attr = cell.getAttribute("value")
+        if value_attr:
+            cell_value = value_attr
+        else:
+            # Fallback to text content from paragraphs
+            paragraphs = cell.getElementsByType(odf_text.P)
+            cell_value = " ".join(str(paragraph) for paragraph in paragraphs) if paragraphs else ""
 
         repeat_attr = cell.getAttribute("numbercolumnsrepeated")
         repeat_count = int(repeat_attr) if repeat_attr else 1
@@ -1121,7 +1095,7 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
     # Find where task totals start
     task_total_start = None
     for idx, name in enumerate(column_names[1:], start=1):
-        if name and (name.startswith("T") or name in ["Total", "Σ", "%", "Grade", "Note"]):
+        if name and ((name.startswith("Task ") and name.endswith(" Sum")) or name in ["Total", "Σ", "%", "Grade", "Note"]):
             task_total_start = idx
             break
     
@@ -1141,7 +1115,7 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
     # The first expectation column (index 1) corresponds to the first expectation, etc.
     
     students_data: List[StudentScore] = []
-    for row in rows[3:]:
+    for row in rows[2:]:
         row_values = get_row_values(row)
         if not row_values or not row_values[0].strip():
             continue
@@ -1150,18 +1124,41 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
         scores: Dict[str, str] = {}
         
         # Add expectation scores
-        for idx in range(1, min(task_total_start, len(row_values))):
-            if idx - 1 < len(expectations):
-                exp = expectations[idx - 1]
-                scores[exp.key] = row_values[idx].strip()
+        # The assessio library currently uses task-level keys like "1", "2a", "2b"
+        # But we also include individual expectation scores for future support
+        # Calculate task totals from individual expectation scores
+        # and use the values from the ODS for the task total columns
+        task_scores: Dict[str, float] = {}
         
-        # Add task totals if present
-        # Find all task total columns (they have headers like T1, T2, etc.)
+        for col_idx in range(1, min(task_total_start, len(row_values))):
+            if col_idx - 1 < len(expectations):
+                exp = expectations[col_idx - 1]
+                score_value = row_values[col_idx].strip()
+                
+                # Track scores for task totals
+                exp_key = f"{exp.task}{exp.part if exp.part else ''}"
+                if exp_key not in task_scores:
+                    task_scores[exp_key] = 0.0
+                if score_value and score_value.replace('.', '').replace(',', '').isdigit():
+                    task_scores[exp_key] += float(score_value.replace(',', '.'))
+                
+                # Also add individual expectation score for future support
+                # Use the column header name as the key
+                col_name = column_names[col_idx] if col_idx < len(column_names) else f"expectation_{col_idx}"
+                # Replace "-" with "." to match assessio library format
+                individual_key = col_name.replace("-", ".")
+                scores[individual_key] = score_value
+        
+        # Add task totals - use the calculated values
         for idx, col_name in enumerate(column_names):
-            if col_name and col_name.startswith("T") and col_name[1:].isdigit():
-                task_num = int(col_name[1:])
-                if idx < len(row_values):
-                    scores[f"task_{task_num}_total"] = row_values[idx].strip()
+            if col_name and col_name.startswith("Task ") and col_name.endswith(" Sum"):
+                # Extract task number from "Task N Sum"
+                task_part = col_name[5:-4]  # Remove "Task " and " Sum"
+                # Use the calculated task total
+                if task_part in task_scores:
+                    scores[task_part] = str(int(task_scores[task_part])) if task_scores[task_part].is_integer() else str(task_scores[task_part])
+                else:
+                    scores[task_part] = row_values[idx].strip()
         
         # Add overall total
         if total_col_index is not None and total_col_index < len(row_values):
@@ -1825,6 +1822,63 @@ def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optiona
         click.echo(f"Created PDF: {summary['output_file']}")
         click.echo(f"  - {summary['rubrics']} rubrics generated")
 
+    except Exception as exc:
+        click.echo(f"Error: {format_cli_error(exc)}", err=True)
+        if debug_enabled():
+            click.echo(traceback.format_exc(), err=True)
+        sys.exit(1)
+
+
+@cli.command()
+@click.argument("typst-file", type=click.Path(exists=True), required=False)
+@click.argument("grading-ods", type=click.Path(exists=True), required=False)
+def debug_scores(typst_file: Optional[str], grading_ods: Optional[str]) -> None:
+    """
+    Debug command to show the scores that will be passed to Typst.
+    
+    This command parses the ODS grading sheet and displays the scores
+    dictionary that will be passed to the Typst document, allowing you to
+    investigate the interface between the CLI and the assessio library.
+    """
+    try:
+        typst_path = (
+            Path(typst_file).resolve()
+            if typst_file
+            else select_with_fzf(["*.typ"], "Typst").resolve()
+        )
+        ods_path = (
+            Path(grading_ods).resolve()
+            if grading_ods
+            else select_with_fzf(["*.ods"], "ODS").resolve()
+        )
+        
+        # Parse the ODS file to get student scores
+        students_data = parse_ods_students(ods_path, typst_path)
+        
+        click.echo("=== DEBUG: Scores to be passed to Typst ===")
+        click.echo()
+        
+        # Create the scores dictionary (same as in apply command)
+        scores_dict = {}
+        for student in students_data:
+            student_data = dict(student.scores)
+            if student.grade:
+                student_data["grade"] = student.grade
+            scores_dict[student.name] = student_data
+        
+        click.echo("JSON scores structure:")
+        click.echo(json.dumps(scores_dict, ensure_ascii=False, indent=2))
+        
+        click.echo()
+        click.echo("=== Summary ===")
+        click.echo(f"Students: {len(students_data)}")
+        for student in students_data:
+            click.echo(f"  {student.name}:")
+            for key, value in student.scores.items():
+                click.echo(f"    {key}: {repr(value)}")
+            if student.grade:
+                click.echo(f"    grade: {repr(student.grade)}")
+        
     except Exception as exc:
         click.echo(f"Error: {format_cli_error(exc)}", err=True)
         if debug_enabled():

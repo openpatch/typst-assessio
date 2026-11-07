@@ -17,10 +17,18 @@ typst compile --root "$repo_root" "$repo_root/tests/fixtures/custom-lang.typ" "$
 typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-points.typ" "$tmp_dir/rubric-mode-points.pdf"
 typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-label.typ" "$tmp_dir/rubric-mode-label.pdf"
 typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-mode-all.typ" "$tmp_dir/rubric-mode-all.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-split-parts.typ" "$tmp_dir/rubric-split-parts.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/task-title.typ" "$tmp_dir/task-title.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/grade-rounding.typ" "$tmp_dir/grade-rounding.pdf"
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/grade-table-horizontal.typ" "$tmp_dir/grade-table-horizontal.pdf"
 
 pdftotext "$tmp_dir/rubric-mode-points.pdf" "$tmp_dir/rubric-mode-points.txt"
 pdftotext "$tmp_dir/rubric-mode-label.pdf" "$tmp_dir/rubric-mode-label.txt"
 pdftotext "$tmp_dir/rubric-mode-all.pdf" "$tmp_dir/rubric-mode-all.txt"
+pdftotext -layout "$tmp_dir/rubric-split-parts.pdf" "$tmp_dir/rubric-split-parts.txt"
+pdftotext "$tmp_dir/task-title.pdf" "$tmp_dir/task-title.txt"
+pdftotext -layout "$tmp_dir/grade-rounding.pdf" "$tmp_dir/grade-rounding.txt"
+pdftotext -layout "$tmp_dir/grade-table-horizontal.pdf" "$tmp_dir/grade-table-horizontal.txt"
 
 score_entries="$(typst eval --root "$repo_root" 'query(<assessio-score-entries>).first().value' --in "$repo_root/examples/basic.typ")"
 grade_scale="$(typst eval --root "$repo_root" 'query(<assessio-grade-scale>).first().value' --in "$repo_root/examples/basic.typ")"
@@ -54,9 +62,14 @@ RESET_ENTRIES="$reset_entries" \
 RUBRIC_MODE_POINTS_TEXT_PATH="$tmp_dir/rubric-mode-points.txt" \
 RUBRIC_MODE_LABEL_TEXT_PATH="$tmp_dir/rubric-mode-label.txt" \
 RUBRIC_MODE_ALL_TEXT_PATH="$tmp_dir/rubric-mode-all.txt" \
+RUBRIC_SPLIT_PARTS_TEXT_PATH="$tmp_dir/rubric-split-parts.txt" \
+TASK_TITLE_TEXT_PATH="$tmp_dir/task-title.txt" \
+GRADE_ROUNDING_TEXT_PATH="$tmp_dir/grade-rounding.txt" \
+GRADE_TABLE_HORIZONTAL_TEXT_PATH="$tmp_dir/grade-table-horizontal.txt" \
 python3 - <<'PY'
 import json
 import os
+import re
 from pathlib import Path
 
 score_entries = json.loads(os.environ["SCORE_ENTRIES"])
@@ -93,4 +106,44 @@ all_text = Path(os.environ["RUBRIC_MODE_ALL_TEXT_PATH"]).read_text(encoding="utf
 assert "AFB" in all_text, all_text
 assert "Pts." in all_text, all_text
 assert "III" in all_text, all_text
+
+# One table per part, numbered from 1, each with its own total, then the task's.
+split_text = Path(os.environ["RUBRIC_SPLIT_PARTS_TEXT_PATH"]).read_text(encoding="utf-8")
+lines = [" ".join(line.split()) for line in split_text.splitlines() if line.strip()]
+assert "Part a)" in lines and "Part b)" in lines, lines
+assert any(line.startswith("1 Names the first thing.") for line in lines), lines
+assert any(line.startswith("2 Explains the second thing.") for line in lines), lines
+assert any(line.startswith("1 Judges the third thing.") for line in lines), lines
+assert "Total Part a) 5 4.5" in lines, lines
+assert "Total Part b) 4 2" in lines, lines
+assert "Total Task 1 9 6.5" in lines, lines
+# A task without parts keeps the single table and gets no "Part" caption.
+assert not any("Part" in line and "Task 2" in line for line in lines), lines
+assert "Total Task 2 1 1" in lines, lines
+
+# Optional task titles: shown after the task heading and in the rubric, absent otherwise.
+title_text = Path(os.environ["TASK_TITLE_TEXT_PATH"]).read_text(encoding="utf-8")
+title_lines = [" ".join(line.split()) for line in title_text.splitlines() if line.strip()]
+assert title_lines.count("Task 1: Adding numbers") == 2, title_lines
+assert "Task 2" in title_lines and not any(l.startswith("Task 2:") for l in title_lines), title_lines
+assert "Elective task 3: Proofs" in title_lines and "Total Elective task 3: Proofs" in title_lines, title_lines
+
+# Whole-point cutoffs round down below .5, up at .5, and keep exact integers.
+rounding_text = Path(os.environ["GRADE_ROUNDING_TEXT_PATH"]).read_text(encoding="utf-8")
+grades_page, points_page, *_ = rounding_text.split("\f")
+for grade, minimum in [
+    ("sehr gut", 34), ("gut", 29), ("befriedigend", 24),
+    ("ausreichend", 19), ("mangelhaft", 9), ("ungenügend", 0),
+]:
+    assert re.search(rf"^\s*{grade}\s+{minimum}\s*$", grades_page, re.M), grades_page
+assert re.search(r"15 \(sehr gut \+\)\s+35\b", points_page), points_page
+assert re.search(r"6 \(ausreichend \+\)\s+19\b", points_page), points_page
+assert re.search(r"0 \(ungenügend\)\s+0\b", points_page), points_page
+
+# Horizontal orientation: grades in one row, cutoffs in the row below.
+horizontal_text = Path(os.environ["GRADE_TABLE_HORIZONTAL_TEXT_PATH"]).read_text(encoding="utf-8")
+horizontal_lines = [" ".join(l.split()) for l in horizontal_text.splitlines() if l.strip()]
+assert "Note 1 2 3 4 5 6" in horizontal_lines, horizontal_lines
+assert "≥ 36 30 24 18 8 0" in horizontal_lines, horizontal_lines
+assert not any(re.match(r"^\s*1\s+36\s*$", l) for l in horizontal_lines), horizontal_lines
 PY
