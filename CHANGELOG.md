@@ -49,6 +49,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- German rubric headings of tasks inside a `task-group` now read "Aufgabe 1" /
+  "Summe Aufgabe 1" like the task sheet, instead of "Teilaufgabe 1". "Teilaufgabe"
+  stays reserved for subtasks ("Teilaufgabe a)"). Override `grouped_task_label`
+  with `set-i18n-map` to restore the old wording.
 - Grade cutoffs in PDF tables and ODS grading formulas now round to the nearest
   whole point, with halves rounded up, instead of requiring the exact percentage.
   For example, a 92% cutoff out of 37 points is now 34 instead of 35.

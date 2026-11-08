@@ -144,9 +144,11 @@
     en: number => "Task " + str(number),
     de: number => "Aufgabe " + str(number),
   ),
+  // Same wording as task_label: the rubric names a task like the task sheet does,
+  // also inside a task-group. Kept as its own key so documents can still override it.
   grouped_task_label: (
     en: number => "Task " + str(number),
-    de: number => "Teilaufgabe " + str(number),
+    de: number => "Aufgabe " + str(number),
   ),
   part_label: (
     en: part => "Part " + str(part) + ")",

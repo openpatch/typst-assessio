@@ -101,7 +101,7 @@ pages = students.split("\f")
 assert "Name: Anna A" in pages[0] and "Löse." not in students, pages[0]
 assert "Name: Ben B" in students, students
 lines = [" ".join(l.split()) for l in students.splitlines() if l.strip()]
-assert "Summe Teilaufgabe 1: Gleichungen 3 2.5" in lines, lines
+assert "Summe Aufgabe 1: Gleichungen 3 2.5" in lines, lines
 assert "Summe Wahlteil 3 3" in lines, lines
 assert "Summe insgesamt 10.5 9" in lines, lines
 assert "X 8" in lines, lines
