@@ -147,3 +147,22 @@ assert "Note 1 2 3 4 5 6" in horizontal_lines, horizontal_lines
 assert "≥ 36 30 24 18 8 0" in horizontal_lines, horizontal_lines
 assert not any(re.match(r"^\s*1\s+36\s*$", l) for l in horizontal_lines), horizontal_lines
 PY
+
+# split-parts as an array of task groups: only group B is split per subtask
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/rubric-split-parts-group.typ" "$tmp_dir/rubric-split-parts-group.pdf"
+pdftotext -layout "$tmp_dir/rubric-split-parts-group.pdf" "$tmp_dir/rubric-split-parts-group.txt"
+[ "$(grep -c 'Total Part a)' "$tmp_dir/rubric-split-parts-group.txt")" -eq 1 ] || { echo "split-parts group: expected one split task" >&2; exit 1; }
+
+# solution / show-solution: groups, task headings, subtask letters, elective tasks
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/solution.typ" "$tmp_dir/solution.pdf"
+pdftotext -f 2 -l 2 "$tmp_dir/solution.pdf" "$tmp_dir/solution.txt"
+for needle in "Modelllösung" "Prüfungsteil A" "Aufgabe 1" "Prüfungsteil B" "a) Erste Lösung." "b) Zweite Lösung" "Wahlteil" "Wahlpflichtaufgabe 3" "Wahllösung." "Aufgabe 4" "Lösung ohne Gruppe." "(1) Schritt eins" "Ergebnis zwei"; do
+  grep -qF "$needle" "$tmp_dir/solution.txt" || { echo "solution: missing '$needle'" >&2; cat "$tmp_dir/solution.txt" >&2; exit 1; }
+done
+# solutions do not appear in place
+! pdftotext -f 1 -l 1 "$tmp_dir/solution.pdf" - | grep -qF "Erste Lösung" || { echo "solution rendered in place" >&2; exit 1; }
+
+# points scale, horizontal: one row of grade points, one of thresholds
+typst compile --root "$repo_root" "$repo_root/tests/fixtures/grade-table-points-horizontal.typ" "$tmp_dir/gtp.pdf"
+pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -qF "Notenpunkte 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0" || { echo "points horizontal: header row missing" >&2; exit 1; }
+pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -qF "≥ 68 65 61 58 54 50 47 43 40 36 32 29 24 19 14 0" || { echo "points horizontal: threshold row missing" >&2; exit 1; }

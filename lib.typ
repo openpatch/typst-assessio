@@ -8,6 +8,7 @@
 #let expectations-state = state("expectations", ())
 #let additional-expectations-state = state("additional-expectations", ())
 #let expectations-export = state("expectations-export", ())
+#let solutions-state = state("solutions", ())
 
 // Groups for regular tasks
 #let task-groups-state = state("task-groups", ())
@@ -40,6 +41,7 @@
   expectations-state.update(_ => ())
   additional-expectations-state.update(_ => ())
   expectations-export.update(_ => ())
+  solutions-state.update(_ => ())
   task-groups-state.update(_ => ())
   elective-groups-state.update(_ => ())
   elective-expectations-state.update(_ => ())
@@ -487,6 +489,91 @@
   _elective-current-part.update(_ => elective-parent-part)
 }
 
+// -- Solutions ----------------------------------------------------------------
+
+// Records a model solution for the current task or subtask. Like `expectation`,
+// it renders nothing in place; `show-solution` collects all of them.
+#let solution(task: auto, part: auto, group: auto, body) = context {
+  let elective = _current-task.get() == none and _elective-current-task.get() != none
+  let t = if task != auto { task } else if elective { _elective-current-task.get() } else { _current-task.get() }
+  let p = if part != auto { part } else if elective { _elective-current-part.get() } else { _current-part.get() }
+  let g = if group != auto { if group != none { str(group) } else { none } } else if elective {
+    _elective-current-group.get()
+  } else { _current-group.get() }
+  let order = _doc-order.get()
+  solutions-state.update(old => {
+    old.push((task: t, part: p, group: g, body: body, order: order, elective: elective))
+    old
+  })
+}
+
+// Layout helpers for `solution` bodies: one step per line, the result marked
+// with an arrow and a light background, numbered sub-assignments (1), (2), …
+// with a hanging indent. `none` steps are skipped, so steps can be conditional.
+#let solution-steps(..steps) = grid(row-gutter: 0.65em, ..steps.pos().filter(s => s != none))
+#let solution-result(body) = [$=>$ #box(fill: luma(93%), inset: (x: 4pt), outset: (y: 3pt), radius: 2pt, body)]
+#let solution-item(label, body) = grid(columns: (1.8em, 1fr), [(#label)], body)
+
+// Renders all recorded solutions, ordered as in the document: task groups get
+// their label as a heading, each task its heading ("Aufgabe 4"), each subtask
+// its letter ("a)").
+//
+// - title: heading above the solutions; auto uses the localized "Modelllösung",
+//   none omits it
+// - intro: optional content below the title
+#let show-solution(title: auto, intro: none) = context {
+  if _assessio-render-suppressed.get() {
+    return
+  }
+  let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
+  let solutions = solutions-state.final()
+  let task-groups = task-groups-state.final()
+  let elective-groups = elective-groups-state.final()
+
+  let resolved-title = if title == auto { labels.solution_title } else { title }
+  if resolved-title != none {
+    align(center)[#text(weight: "bold", size: 14pt)[#resolved-title]]
+  }
+  if intro != none {
+    intro
+  }
+
+  let group-label(s) = {
+    let groups = if s.elective { elective-groups } else { task-groups }
+    let m = groups.filter(g => g.id == s.group)
+    if m.len() > 0 { m.at(0).label } else if s.elective { (labels.elective_group)(s.group) } else {
+      (labels.task_group)(s.group)
+    }
+  }
+  let task-key(s) = (
+    (if s.elective { "e" } else { "r" }) + "|" + (if s.group == none { "" } else { str(s.group) }) + "|" + str(s.task)
+  )
+
+  let last-group = ()
+  let task-keys = solutions.map(task-key).dedup()
+  for key in task-keys {
+    let items = solutions.filter(s => task-key(s) == key)
+    let first = items.at(0)
+    let group-id = (first.elective, first.group)
+    if first.group != none and group-id != last-group {
+      block(above: 1.6em, text(weight: "bold")[#group-label(first)])
+    }
+    last-group = group-id
+    let heading = if first.elective { labels.elective_task_heading } else { labels.task_heading }
+    // Normal paragraph spacing between the parts, so the solutions read like text.
+    block(breakable: true, [
+      #text(weight: "bold")[#heading #first.task]
+      #for s in items {
+        if s.part != none {
+          block(breakable: false, grid(columns: (auto, 1fr), column-gutter: 0.5em, [#s.part)], s.body))
+        } else {
+          block(breakable: false, s.body)
+        }
+      }
+    ])
+  }
+}
+
 // -- Helper: single task table ------------------------------------------------
 
 #let _resolve-rubric-mode(mode) = {
@@ -817,6 +904,14 @@
   } else { none }
 }
 
+// `split-parts` is either a bool for the whole rubric or an array of task-group
+// ids, e.g. ("B",): only those groups split their tasks into one table per subtask.
+#let _split-parts-for(split-parts, group-id) = if type(split-parts) == bool {
+  split-parts
+} else {
+  group-id != none and str(group-id) in split-parts.map(str)
+}
+
 #let show-rubric(student-name: none, scores: none, mode: "points", split-parts: false) = context {
   if _assessio-render-suppressed.get() {
     return
@@ -862,7 +957,7 @@
     let score-key = e => if e.part != none { str(e.task) + str(e.part) + "." + str(e.idx) } else { str(e.task) + "." + str(e.idx) }
     blocks.push((
       order: min-order,
-      content: _task-table(titled((labels.task_label)(task-number), task-titles, task-number), items, scores, score-key, mode: resolved-mode, split-parts: split-parts),
+      content: _task-table(titled((labels.task_label)(task-number), task-titles, task-number), items, scores, score-key, mode: resolved-mode, split-parts: _split-parts-for(split-parts, none)),
     ))
   }
 
@@ -899,11 +994,11 @@
         block(breakable: false, [
           #align(center)[#text(weight: "bold")[#group-label]]
           #v(0.3em)
-          #_task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: split-parts)
+          #_task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: _split-parts-for(split-parts, group-id))
         ])
       }
       for task-number in tasks-in-group.slice(1) {
-        _task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: split-parts)
+        _task-table(titled((labels.grouped_task_label)(task-number), task-titles, task-number), group-expectations.filter(e => str(e.task) == task-number), scores, score-key, mode: resolved-mode, split-parts: _split-parts-for(split-parts, group-id))
       }
       if resolved-mode != "label" {
         table(
@@ -964,7 +1059,7 @@
           scores,
           score-key,
           mode: resolved-mode,
-          split-parts: split-parts,
+          split-parts: _split-parts-for(split-parts, group-id),
         )
       }
       if resolved-mode != "label" {
@@ -1188,7 +1283,20 @@
 
     #let table-data = _grade-cutoffs(max-points, grade-scale)
 
-    #if grading-system == "points" {
+    #if grading-system == "points" and orientation == "horizontal" {
+      // One row of grade points, one of thresholds, as on the NRW marking sheets;
+      // the verbal grade is dropped to fit 16 columns on the page.
+      let kurz(g) = if type(g) == str { g.split(" ").first() } else { g }
+      set text(size: 9pt)
+      align(center, table(
+        columns: (auto,) + ((1fr,) * table-data.len()),
+        align: center,
+        stroke: 0.5pt,
+        inset: 5pt,
+        [*#labels.grade_points_header*], ..table-data.map(e => [*#kurz(e.grade)*]),
+        [*#labels.at_least_header*], ..table-data.map(e => str(e.points)),
+      ))
+    } else if grading-system == "points" {
       // Four tables side by side fit the page only below the text size.
       set par(justify: false)
       set text(size: 9pt)

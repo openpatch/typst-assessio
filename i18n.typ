@@ -136,6 +136,10 @@
     en: "Rubric",
     de: "Erwartungshorizont",
   ),
+  solution_title: (
+    en: "Model solution",
+    de: "Modelllösung",
+  ),
   task_label: (
     en: number => "Task " + str(number),
     de: number => "Aufgabe " + str(number),
@@ -237,6 +241,7 @@
     score_header: _resolve-i18n(map.score_header, lang, region),
     total_label: _resolve-i18n(map.total_label, lang, region),
     rubric_title: _resolve-i18n(map.rubric_title, lang, region),
+    solution_title: _resolve-i18n(map.at("solution_title", default: assessio-i18n-map.solution_title), lang, region),
     task_label: _resolve-i18n(map.task_label, lang, region),
     grouped_task_label: _resolve-i18n(map.grouped_task_label, lang, region),
     part_label: _resolve-i18n(map.part_label, lang, region),

@@ -226,6 +226,36 @@ Descriptions are passed as trailing content arguments:
 #additional-expectation(points: 1, [Uses clear notation.])
 ```
 
+### Solutions
+
+`solution` records a model solution for the task or subtask it sits in. Like an
+expectation it renders nothing in place; `show-solution` prints all of them, ordered as
+in the document, with the task-group label, the task heading and the subtask letter.
+
+```typst
+#task(1)[
+  #subtask("a")[
+    Solve $2x = 4$.
+    #expectation(points: 1, [Solves the equation.])
+    #solution[$x = 2$]
+  ]
+]
+
+#pagebreak()
+#show-solution()
+```
+
+For longer solutions, `solution-steps` sets one step per line and `solution-result`
+marks the result:
+
+```typst
+#solution[#solution-steps(
+  [$f'(x) = 3x^2 - 3 = 0 <=> x = plus.minus 1$],
+  [$f''(-1) = -6 < 0$],
+  solution-result[maximum at $x = -1$],
+)]
+```
+
 ### Task groups
 
 `task-group` lets you collect multiple regular tasks under a shared heading in the rubric.
@@ -266,6 +296,10 @@ Notes:
 | `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, description)` | Add a rubric row for an elective task. |
 | `elective-alternative-expectation(group: none, task: none)` | Add an alternative-solution row for elective tasks. |
 | `additional-expectation(points: 0, label: none, id: none, description)` | Add a rubric row outside any task. |
+| `solution(task: auto, part: auto, group: auto, body)` | Record a model solution for the current task or subtask; renders nothing in place. |
+| `solution-steps(..steps)` | One solution step per line; `none` entries are skipped. |
+| `solution-result(body)` | Mark a result: arrow plus a light background. |
+| `solution-item(label, body)` | Numbered sub-assignment "(1)" with a hanging indent. |
 | `show-points(group: none, task: none, part: none)` | Show a point summary for matching regular expectations. |
 | `elective-show-points(group: none, task: none, part: none)` | Show a point summary for matching elective expectations. |
 
@@ -281,9 +315,10 @@ Notes:
 
 | Function | Purpose |
 | --- | --- |
-| `show-rubric(student-name: none, scores: none, mode: "points", split-parts: false)` | Render the collected rubric tables and totals. |
-| `show-grade-table(grading-system: "grades", scale: none)` | Render a grade distribution table from the current maximum score. |
+| `show-rubric(student-name: none, scores: none, mode: "points", split-parts: false)` | Render the collected rubric tables and totals; `split-parts` is a bool or an array of task-group ids. |
+| `show-grade-table(grading-system: "grades", scale: none, orientation: "vertical")` | Render a grade distribution table from the current maximum score; `orientation: "horizontal"` sets it in two rows — for `"points"` one row of grade points (15 … 0) and one of thresholds, as on the NRW marking sheets. |
 | `show-final-grade-signature(student-name: none, grade: none)` | Render a final grade field and signature line. |
+| `show-solution(title: auto, intro: none)` | Render all recorded solutions; `title: auto` is the localized "Model solution" ("Modelllösung"), `none` omits it. |
 
 Notes:
 
@@ -295,6 +330,8 @@ Notes:
   sheet of the NRW Abitur: the expectations of a subtask are numbered from 1, each table
   ends with "Total Part a)" ("Summe Teilaufgabe a)"), and the task's total follows the
   last subtask. A task without subtasks keeps its single table.
+- `show-rubric(split-parts: ("B",))` splits only the tasks of the listed task groups, e.g.
+  Prüfungsteil B, and keeps one table per task elsewhere.
 - `grading-system: "grades"` uses `standard-grade-scale`.
 - `grading-system: "points"` uses `standard-grade-points-scale`.
 - Pass `scale:` to override the default thresholds.
