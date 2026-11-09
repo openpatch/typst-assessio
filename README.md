@@ -245,15 +245,16 @@ in the document, with the task-group label, the task heading and the subtask let
 #show-solution()
 ```
 
-For longer solutions, `solution-steps` sets one step per line and `solution-result`
-marks the result:
+A solution is ordinary markup — separate the steps with blank lines:
 
 ```typst
-#solution[#solution-steps(
-  [$f'(x) = 3x^2 - 3 = 0 <=> x = plus.minus 1$],
-  [$f''(-1) = -6 < 0$],
-  solution-result[maximum at $x = -1$],
-)]
+#solution[
+  $f'(x) = 3x^2 - 3 = 0 <=> x = plus.minus 1$
+
+  $f''(-1) = -6 < 0$
+
+  $=>$ maximum at $x = -1$
+]
 ```
 
 ### Task groups
@@ -297,9 +298,6 @@ Notes:
 | `elective-alternative-expectation(group: none, task: none)` | Add an alternative-solution row for elective tasks. |
 | `additional-expectation(points: 0, label: none, id: none, description)` | Add a rubric row outside any task. |
 | `solution(task: auto, part: auto, group: auto, body)` | Record a model solution for the current task or subtask; renders nothing in place. |
-| `solution-steps(..steps)` | One solution step per line; `none` entries are skipped. |
-| `solution-result(body)` | Mark a result: arrow plus a light background. |
-| `solution-item(label, body)` | Numbered sub-assignment "(1)" with a hanging indent. |
 | `show-points(group: none, task: none, part: none)` | Show a point summary for matching regular expectations. |
 | `elective-show-points(group: none, task: none, part: none)` | Show a point summary for matching elective expectations. |
 

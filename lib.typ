@@ -507,13 +507,6 @@
   })
 }
 
-// Layout helpers for `solution` bodies: one step per line, the result marked
-// with an arrow and a light background, numbered sub-assignments (1), (2), …
-// with a hanging indent. `none` steps are skipped, so steps can be conditional.
-#let solution-steps(..steps) = grid(row-gutter: 0.65em, ..steps.pos().filter(s => s != none))
-#let solution-result(body) = [$=>$ #box(fill: luma(93%), inset: (x: 4pt), outset: (y: 3pt), radius: 2pt, body)]
-#let solution-item(label, body) = grid(columns: (1.8em, 1fr), [(#label)], body)
-
 // Renders all recorded solutions, ordered as in the document: task groups get
 // their label as a heading, each task its heading ("Aufgabe 4"), each subtask
 // its letter ("a)").

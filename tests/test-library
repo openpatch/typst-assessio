@@ -156,7 +156,7 @@ pdftotext -layout "$tmp_dir/rubric-split-parts-group.pdf" "$tmp_dir/rubric-split
 # solution / show-solution: groups, task headings, subtask letters, elective tasks
 typst compile --root "$repo_root" "$repo_root/tests/fixtures/solution.typ" "$tmp_dir/solution.pdf"
 pdftotext -f 2 -l 2 "$tmp_dir/solution.pdf" "$tmp_dir/solution.txt"
-for needle in "Modelllösung" "Prüfungsteil A" "Aufgabe 1" "Prüfungsteil B" "a) Erste Lösung." "b) Zweite Lösung" "Wahlteil" "Wahlpflichtaufgabe 3" "Wahllösung." "Aufgabe 4" "Lösung ohne Gruppe." "(1) Schritt eins" "Ergebnis zwei"; do
+for needle in "Modelllösung" "Prüfungsteil A" "Aufgabe 1" "Prüfungsteil B" "a) Erste Lösung." "b) Zweite Lösung" "Wahlteil" "Wahlpflichtaufgabe 3" "Wahllösung." "Aufgabe 4" "Lösung ohne Gruppe." "Ergebnis zwei"; do
   grep -qF "$needle" "$tmp_dir/solution.txt" || { echo "solution: missing '$needle'" >&2; cat "$tmp_dir/solution.txt" >&2; exit 1; }
 done
 # solutions do not appear in place

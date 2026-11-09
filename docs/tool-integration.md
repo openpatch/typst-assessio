@@ -175,7 +175,13 @@ first and are cut off with `--pages`.
 Write the wrapper **next to the exam**, so the exam's relative imports
 resolve, under a name that cannot clash (e.g. `.mytool-render-<random>.typ`),
 and delete it afterwards. Import assessio exactly as the exam does (find the
-`#import "...assessio..."` or `#import ".../lib.typ"` line):
+`#import "...assessio..."` or `#import ".../lib.typ"` line).
+
+Documents built on a template often have no assessio import of their own,
+e.g. `#import "@local/magistera:0.1.0": *` where the template imports
+assessio with `*`. Wildcard imports pass names on, so import the functions
+from the exam module itself instead: `#import "exam.typ": set-assessio-render-suppressed, …`.
+If that fails with "unresolved import", the template does not pass assessio on.
 
 ```typst
 #import "@preview/assessio:0.1.0": set-assessio-render-suppressed, render-blank-rubric, render-student-rubrics

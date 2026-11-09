@@ -20,12 +20,11 @@
   #subtask("b")[
     Zweiter Teil
     #expectation(points: 3, label: "II", [Erklärt etwas.])
-    #solution[#solution-steps(
-      [Zweite Lösung mit $f'(x) = 0$.],
-      none,
-      solution-item(1, [Schritt eins]),
-      solution-result[Ergebnis zwei],
-    )]
+    #solution[
+      Zweite Lösung mit $f'(x) = 0$.
+
+      $=>$ Ergebnis zwei
+    ]
   ]
 ]
 
