@@ -36,10 +36,16 @@ jobs:
       - name: Install pdftotext
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
 
+      - name: Compile examples and fixtures
+        run: for f in examples/*.typ tests/fixtures/*.typ; do echo "$f"; typst compile --root . "$f" /tmp/out.pdf || exit 1; done
+
+      # the tests below need `typst eval` (Typst 0.15)
       - name: Run library smoke tests
+        if: matrix.typst == 'latest'
         run: bash tests/test-library
 
       - name: Check the assessment manifest
+        if: matrix.typst == 'latest'
         run: bash tests/test-manifest
 
       - name: Test release docs updater

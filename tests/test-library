@@ -160,9 +160,9 @@ for needle in "Modelllösung" "Prüfungsteil A" "Aufgabe 1" "Prüfungsteil B" "a
   grep -qF "$needle" "$tmp_dir/solution.txt" || { echo "solution: missing '$needle'" >&2; cat "$tmp_dir/solution.txt" >&2; exit 1; }
 done
 # solutions do not appear in place
-! pdftotext -f 1 -l 1 "$tmp_dir/solution.pdf" - | grep -qF "Erste Lösung" || { echo "solution rendered in place" >&2; exit 1; }
+! pdftotext -f 1 -l 1 "$tmp_dir/solution.pdf" - | grep -F "Erste Lösung" >/dev/null || { echo "solution rendered in place" >&2; exit 1; }
 
 # points scale, horizontal: one row of grade points, one of thresholds
 typst compile --root "$repo_root" "$repo_root/tests/fixtures/grade-table-points-horizontal.typ" "$tmp_dir/gtp.pdf"
-pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -qF "Notenpunkte 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0" || { echo "points horizontal: header row missing" >&2; exit 1; }
-pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -qF "≥ 68 65 61 58 54 50 47 43 40 36 32 29 24 19 14 0" || { echo "points horizontal: threshold row missing" >&2; exit 1; }
+pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -F "Notenpunkte 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0" >/dev/null || { echo "points horizontal: header row missing" >&2; exit 1; }
+pdftotext -layout "$tmp_dir/gtp.pdf" - | tr -s ' ' | grep -F "≥ 68 65 61 58 54 50 47 43 40 36 32 29 24 19 14 0" >/dev/null || { echo "points horizontal: threshold row missing" >&2; exit 1; }
