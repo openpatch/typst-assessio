@@ -1269,7 +1269,7 @@
   let grade-scale = _resolved-grade-scale(grading-system, scale, lang: lang)
   _grade-config-state.update(_ => (grading_system: grading-system, scale: grade-scale))
 
-  // Export everything needed by the CLI
+  // Export everything needed by external tools
   context {
     // Score entries for grading sheet generation
     [#metadata(_query-score-entries()) <assessio-score-entries>]

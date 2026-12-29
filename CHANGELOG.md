@@ -4,14 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- The helper CLI in `extra/` and its standalone binaries. Tools use the manifest and the
+  rubric rendering functions instead (see `docs/tool-integration.md`).
+
 ### Fixed
 
 - `show-final-grade-signature`: the lines under „Endnote“ and „Unterschrift“ now sit at
   the same height (the grade field had an extra `v(0.3em)`). With a filled-in grade the
   grade stands on the line.
-- The CLI no longer writes temporary files into the installed package directory (which
-  does not exist or is read-only for a package from Typst Universe). It writes them next
-  to the Typst file, passes them as bytes and removes them afterwards.
 - `load-students`, `generate-rubrics-from-state` and `generate-with-all-rubrics` accept
   the files as bytes (`read("students.tsv", encoding: none)`); a path string is resolved
   relative to the package, not to the project.
@@ -68,11 +70,6 @@ All notable changes to this project will be documented in this file.
   expectation is never split.
 - In the rubric, a subtask's letter is shown only on its first expectation instead of
   on every row.
-
-### Deprecated
-
-- The helper CLI in `extra/` is superseded by the tool integration (manifest and
-  rubric rendering functions) and will be removed.
 
 ### Changed
 

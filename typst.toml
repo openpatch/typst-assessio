@@ -24,7 +24,6 @@ disciplines = ["education"]
 exclude = [
   "scripts",
   "tests",
-  "extra",
   "examples",
   "docs",
   ".github",

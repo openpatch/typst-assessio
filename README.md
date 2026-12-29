@@ -2,8 +2,6 @@
 
 `assessio` is a Typst library for building assessments with reusable task definitions, rubric tables, grade tables, and per-student output.
 
-The repository also includes an optional helper app in `extra/assessio`. It is not required to use `lib.typ`, but it can generate an ODS grading sheet and compile per-student rubric PDFs. If you prefer a single executable over the Python script, `bash extra/build-assessio` builds a standalone binary in `extra/dist/assessio`.
-
 ## What the library does
 
 With `assessio`, you can:
@@ -530,7 +528,7 @@ Example:
 ## Tool integration
 
 Tools such as [classi](https://github.com/openpatch/classi) read an assessment and
-render rubrics through the `typst` CLI. This replaces the former helper CLI.
+render rubrics through the `typst` CLI.
 The [tool integration guide](docs/tool-integration.md) describes the exchange
 step by step for your own tool, with classi as the reference implementation.
 
@@ -581,58 +579,6 @@ drops the exam pages:
 start=$(typst eval --in wrapper.typ --input assessio-data="$json" 'query(<assessio-rubric-start>).first().value')
 typst compile --pages "$start-" --input assessio-data="$json" wrapper.typ rubrics.pdf
 ```
-
-## Optional helper CLI (deprecated)
-
-The helper CLI is superseded by the tool integration above and will be removed.
-
-
-For convenience, the repository contains `extra/assessio`, an optional desktop-and-CLI helper for `assessio` documents.
-
-It can:
-
-- open a desktop GUI for the common grading workflows,
-- generate an ODS grading sheet from a Typst file,
-- read that ODS file back,
-- compile a single PDF with all student-specific rubrics.
-
-Typical usage:
-
-```sh
-python3 -m pip install -r extra/requirements-cli.txt
-python3 extra/assessio
-python3 extra/assessio generate examples/basic.typ examples/students.tsv
-python3 extra/assessio apply examples/basic.typ examples/basic_grading.ods
-```
-
-To build a standalone single-file executable:
-
-```sh
-bash extra/build-assessio
-extra/dist/assessio
-extra/dist/assessio generate examples/basic.typ examples/students.tsv
-extra/dist/assessio apply examples/basic.typ examples/basic_grading.ods
-```
-
-When started without arguments, the helper opens the GUI by default. The `generate` and `apply` subcommands still work from the terminal, and you can also open the GUI explicitly with `python3 extra/assessio gui`.
-
-The Python script expects:
-
-- `typst`,
-- Python 3,
-- the pinned runtime dependencies from `extra/requirements-cli.txt`,
-- a graphical environment for the default GUI mode,
-- optionally `fzf` when you want interactive file selection in the terminal commands.
-
-The binary build additionally expects `python3 -m venv` support and installs the pinned build dependencies from `extra/requirements-cli-build.txt` into a temporary virtual environment before packaging the executable with PyInstaller.
-
-GitHub Actions builds and tests standalone binaries on every push and pull request, and the release workflow uploads `assessio-linux-x86_64`, `assessio-macos-*`, and `assessio-windows-x86_64.exe` plus matching checksums to published GitHub Releases.
-
-When a GitHub release is published, the release workflow also updates the preview import version in `README.md`, bumps `typst.toml`, and prepends the release notes to `CHANGELOG.md`.
-
-Both the Python script and the built binary resolve the Typst project root from the selected document, so you can run them from outside the project directory. In headless environments, call the `generate` or `apply` subcommands directly instead of relying on the default GUI launch.
-
-The helper is a convenience layer around `lib.typ`. You can use the Typst library on its own without this CLI.
 
 ## Included example
 

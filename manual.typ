@@ -46,8 +46,6 @@
 
 `assessio` is a Typst library for building assessments with reusable task definitions, rubric tables, grade tables, and per-student output.
 
-The repository also includes an optional helper app in `extra/assessio`. It can generate an ODS grading sheet and compile per-student rubric PDFs.
-
 = Usage
 
 ```typ
@@ -206,23 +204,3 @@ Pass a custom `scale:` to override the defaults.
 #show-only(grades-module, "standard-grade-points-scale")
 #show-only(grades-module, "german-grade-scale")
 #show-only(grades-module, "german-grade-points-scale")
-
-= Optional helper CLI
-
-For convenience, the repository contains `extra/assessio`, an optional desktop-and-CLI helper for `assessio` documents.
-
-It can:
-
-- open a desktop GUI for the common grading workflows
-- generate an ODS grading sheet from a Typst file
-- read that ODS file back
-- compile a single PDF with all student-specific rubrics
-
-Typical usage:
-
-```sh
-python3 -m pip install -r extra/requirements-cli.txt
-python3 extra/assessio
-python3 extra/assessio generate examples/basic.typ examples/students.tsv
-python3 extra/assessio apply examples/basic.typ examples/basic_grading.ods
-```
