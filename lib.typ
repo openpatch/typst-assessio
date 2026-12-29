@@ -145,6 +145,23 @@
 
 #let _text-or-none(it) = if it == none { none } else { _plain-text(it).trim() }
 
+// Bonuspunkte sind erreichbar, zählen aber nicht zur Höchstpunktzahl.
+#let _ist-bonus(e) = e.at("bonus", default: false)
+#let _w(e) = if _ist-bonus(e) { 0 } else { e.points }
+// Punktzelle im Bewertungsbogen: Bonuspunkte als „+2“.
+// Summe ohne Bonus, Bonus in Klammern dahinter: „4 (+2)“.
+#let _summe-mit-bonus(punkte, items) = {
+  let bonus = items.filter(_ist-bonus).map(e => e.points).sum(default: 0)
+  if bonus == 0 { [#punkte] } else { [#punkte (+#bonus)] }
+}
+// Display of a part path: "b" stays "b", nested levels are numbered in
+// parentheses: "b.1" → "b (1)"; with `schluss: ")"` → "b) (1)".
+#let _teil-anzeige(part, schluss: "") = {
+  let ebenen = str(part).split(".")
+  ebenen.first() + schluss + ebenen.slice(1).map(x => " (" + x + ")").join()
+}
+#let _punktzelle(e) = if e.points == 0 { "" } else if _ist-bonus(e) { "+" + str(e.points) } else { str(e.points) }
+
 #let _regular-score-key(e) = if e.part != none {
   str(e.task) + str(e.part) + "." + str(e.idx)
 } else {
@@ -155,8 +172,8 @@
 
 // Maximum points: regular + best counted elective tasks per group + additional.
 #let _max-points-of(expectations, elective-expectations, elective-groups, additional) = {
-  let total = if expectations.len() > 0 { expectations.map(e => e.points).sum() } else { 0 }
-  let additional-total = if additional.len() > 0 { additional.map(e => e.points).sum() } else { 0 }
+  let total = if expectations.len() > 0 { expectations.map(_w).sum() } else { 0 }
+  let additional-total = if additional.len() > 0 { additional.map(_w).sum() } else { 0 }
   let elective-total = 0
   for group-id in elective-expectations.map(e => e.group).dedup() {
     let group-expectations = elective-expectations.filter(e => e.group == group-id)
@@ -168,7 +185,7 @@
     let sorted-points = group-expectations
       .map(e => str(e.task))
       .dedup()
-      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(e => e.points).sum())
+      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(_w).sum())
       .sorted()
       .rev()
     elective-total = (
@@ -198,6 +215,7 @@
     group: if e.group != none { str(e.group) } else { none },
     key: key-fn(e),
     points: e.points,
+    bonus: _ist-bonus(e),
     description: _plain-text(e.description).trim(),
     label: _text-or-none(e.label),
     order: e.order,
@@ -212,6 +230,7 @@
       id: e.at("id", default: none),
       key: "additional." + str(e.idx),
       points: e.points,
+      bonus: _ist-bonus(e),
       description: _plain-text(e.description).trim(),
       label: _text-or-none(e.label),
       idx: e.idx,
@@ -253,7 +272,7 @@
 
 #let _emit-manifest() = context [#metadata(_assessio-manifest()) <assessio-manifest>]
 
-#let _expectation-impl(st, export-st, group, task, part, points, label, description, id: none, kind: "regular") = {
+#let _expectation-impl(st, export-st, group, task, part, points, label, description, id: none, kind: "regular", bonus: false) = {
   let order = _doc-order.get()
   st.update(old => {
     old.push((
@@ -267,6 +286,7 @@
       order: order,
       id: id,
       kind: kind,
+      bonus: bonus,
     ))
     old
   })
@@ -279,6 +299,7 @@
       label: label,
       idx: old.len() + 1,
       order: order,
+      bonus: bonus,
     ))
     old
   })
@@ -290,7 +311,7 @@
   let matching = expectations.filter(e => (
     (group == none or e.group == str(group)) and (task == none or str(e.task) == str(task))
   ))
-  let points = if matching.len() > 0 { matching.map(e => e.points).sum() } else { 0 }
+  let points = if matching.len() > 0 { matching.map(_w).sum() } else { 0 }
   let g = if group != none { str(group) } else { none }
   _expectation-impl(st, export-st, g, task, none, 0, none, (labels.alternative_expectation)(points), kind: "alternative")
 }
@@ -330,19 +351,27 @@
     }
 
     if top in groups {
-      groups.at(top).push(e.points)
+      groups.at(top).push(_w(e))
     } else {
-      groups.insert(top, (e.points,))
+      groups.insert(top, (_w(e),))
     }
   }
 
-  let sums = groups.values().map(arr => arr.sum())
+  let sums = groups.values().map(arr => arr.sum()).filter(s => s != 0)
   let parts = sums.map(str)
 
   // "1 Punkt", but "2 Punkte" and "1 + 2 Punkte"
   let suffix = if sums == (1,) { labels.points_suffix_singular } else { labels.points_suffix }
+  let bonus = filtered.filter(_ist-bonus).map(e => e.points).sum(default: 0)
+  let bonus-text = if bonus == 0 { [] } else {
+    [, +#bonus #if bonus == 1 { labels.bonus_suffix_singular } else { labels.bonus_suffix }]
+  }
 
-  align(right)[(#parts.join(" + ") #suffix)]
+  if sums.len() == 0 {
+    align(right)[(+#bonus #if bonus == 1 { labels.bonus_suffix_singular } else { labels.bonus_suffix })]
+  } else {
+    align(right)[(#parts.join(" + ") #suffix#bonus-text)]
+  }
 }
 
 #let _task-impl(
@@ -384,31 +413,32 @@
 
 // -- Expectations -------------------------------------------------------------
 
-#let expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, description) = context {
+// - bonus: true makes the points reachable without raising the maximum
+#let expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, bonus: false, description) = context {
   let t = if task != auto { task } else { _current-task.get() }
   let p = if part != auto { part } else { _current-part.get() }
   let g = if group != auto { if group != none { str(group) } else { none } } else { _current-group.get() }
-  _expectation-impl(expectations-state, expectations-export, g, t, p, points, label, description, id: id)
+  _expectation-impl(expectations-state, expectations-export, g, t, p, points, label, description, id: id, bonus: bonus)
 }
 
 #let alternative-expectation(group: none, task: none) = {
   _alternative-expectation-impl(expectations-state, expectations-export, group, task)
 }
 
-#let elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, description) = context {
+#let elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, bonus: false, description) = context {
   let g = if group != auto { if group != none { str(group) } else { none } } else { _elective-current-group.get() }
   let t = if task != auto { task } else { _elective-current-task.get() }
   let p = if part != auto { part } else { _elective-current-part.get() }
-  _expectation-impl(elective-expectations-state, expectations-export, g, t, p, points, label, description, id: id)
+  _expectation-impl(elective-expectations-state, expectations-export, g, t, p, points, label, description, id: id, bonus: bonus)
 }
 
 #let elective-alternative-expectation(group: none, task: none) = {
   _alternative-expectation-impl(elective-expectations-state, expectations-export, group, task)
 }
 
-#let additional-expectation(points: 0, label: none, id: none, description) = {
+#let additional-expectation(points: 0, label: none, id: none, bonus: false, description) = {
   additional-expectations-state.update(old => {
-    old.push((description: description, points: points, label: label, idx: old.len() + 1, id: id))
+    old.push((description: description, points: points, label: label, idx: old.len() + 1, id: id, bonus: bonus))
     old
   })
 }
@@ -457,36 +487,38 @@
   )
 }
 
-#let subtask(letter, body) = context {
-  let parent-part = _current-part.get()
-  let elective-parent-part = _elective-current-part.get()
+// Part paths ("b", "b.3") are built with functional state updates. Reading the
+// parent with `get()` and writing the result back would cost one extra layout
+// pass per nesting level; inside a hidden Modelllösung layout that exceeded
+// Typst's five passes.
+#let _part-push(letter) = old => if old != none { old + "." + str(letter) } else { str(letter) }
+#let _part-pop(old) = if old == none or not old.contains(".") { none } else {
+  old.split(".").slice(0, -1).join(".")
+}
 
-  let composed-part = if parent-part != none { parent-part + "." + str(letter) } else { str(letter) }
-  let elective-composed-part = if elective-parent-part != none {
-    elective-parent-part + "." + str(letter)
-  } else {
-    str(letter)
-  }
+#let subtask(letter, body) = {
+  _current-part.update(_part-push(letter))
+  _elective-current-part.update(_part-push(letter))
 
-  _current-part.update(_ => composed-part)
-  _elective-current-part.update(_ => elective-composed-part)
-
-  let is-nested = parent-part != none
-  grid(
-    columns: (auto, 1fr),
-    column-gutter: 0.5em,
-    row-gutter: 0pt,
-    if is-nested { h(1.5em) } else { [] }, [],
-    if is-nested { h(1.5em) } else { [] },
+  context {
+    let current = _current-part.get()
+    let is-nested = current != none and current.contains(".")
     grid(
       columns: (auto, 1fr),
       column-gutter: 0.5em,
-      text(weight: "bold")[(#letter)], body,
-    ),
-  )
+      row-gutter: 0pt,
+      if is-nested { h(1.5em) } else { [] }, [],
+      if is-nested { h(1.5em) } else { [] },
+      grid(
+        columns: (auto, 1fr),
+        column-gutter: 0.5em,
+        text(weight: "bold")[(#letter)], body,
+      ),
+    )
+  }
 
-  _current-part.update(_ => parent-part)
-  _elective-current-part.update(_ => elective-parent-part)
+  _current-part.update(_part-pop)
+  _elective-current-part.update(_part-pop)
 }
 
 // -- Solutions ----------------------------------------------------------------
@@ -549,16 +581,17 @@
     let first = items.at(0)
     let group-id = (first.elective, first.group)
     if first.group != none and group-id != last-group {
-      block(above: 1.6em, text(weight: "bold")[#group-label(first)])
+      block(above: 1.6em, sticky: true, text(weight: "bold")[#group-label(first)])
     }
     last-group = group-id
     let heading = if first.elective { labels.elective_task_heading } else { labels.task_heading }
     // Normal paragraph spacing between the parts, so the solutions read like text.
+    // The heading is sticky so it never stays alone at the bottom of a page.
     block(breakable: true, [
-      #text(weight: "bold")[#heading #first.task]
+      #block(sticky: true, above: 0pt, below: par.spacing, text(weight: "bold")[#heading #first.task])
       #for s in items {
         if s.part != none {
-          block(breakable: false, grid(columns: (auto, 1fr), column-gutter: 0.5em, [#s.part)], s.body))
+          block(breakable: false, grid(columns: (auto, 1fr), column-gutter: 0.5em, [#_teil-anzeige(s.part, schluss: ")")], s.body))
         } else {
           block(breakable: false, s.body)
         }
@@ -603,7 +636,7 @@
       [*#s*]
     } else { [] }
   }
-  let points-of = its => if its.len() > 0 { its.map(e => e.points).sum() } else { 0 }
+  let points-of = its => if its.len() > 0 { its.map(_w).sum() } else { 0 }
 
   let columns = if resolved-mode == "all" {
     (auto, 1fr, 3em, 3em, 3em)
@@ -632,7 +665,7 @@
   } else {
     (
       table.cell(colspan: columns.len() - 2, align: left)[*#(labels.total_label)(caption)*],
-      [*#points-of(its)*],
+      [*#_summe-mit-bonus(points-of(its), its)*],
       sum-of(its),
     )
   }
@@ -646,7 +679,10 @@
     for part in parts {
       let its = items.filter(e => e.part == part)
       // Expectations attached to the task itself, not to a part, keep the task's name.
-      let caption = if part != none { (labels.part_label)(part) } else { label }
+      let caption = if part == none { label } else if str(part).contains(".") {
+        let anzeige = _teil-anzeige(part, schluss: ")")
+        (labels.part_label)(anzeige.slice(0, anzeige.len() - 1))
+      } else { (labels.part_label)(part) }
       block(sticky: true, above: 0.9em, below: 0.45em, text(weight: "bold")[#caption])
       table(
         columns: columns,
@@ -658,7 +694,7 @@
           .enumerate()
           .map(((i, e)) => {
             let nr = str(i + 1)
-            let pts = if e.points != 0 { str(e.points) } else { "" }
+            let pts = _punktzelle(e)
             if resolved-mode == "all" {
               (nr, e.description, _rubric-label-cell(e.label), pts, score-of(e))
             } else if resolved-mode == "label" {
@@ -691,7 +727,7 @@
   }
   let labels = resolve-assessio-labels(text.lang, text.region, custom-map: _assessio-custom-i18n-map.get())
   let resolved-mode = _resolve-rubric-mode(mode)
-  let task-points = if items.len() > 0 { items.map(e => e.points).sum() } else { 0 }
+  let task-points = if items.len() > 0 { items.map(_w).sum() } else { 0 }
   let score-sum-content = {
     if scores != none {
       let s = 0
@@ -742,20 +778,22 @@
           let sv = if scores != none and k in scores { str(scores.at(k)) } else { "" }
           if e.part != none {
             // Name the part only where it begins, not on every expectation of it.
-            let part = if i > 0 and items.at(i - 1).part == e.part { [] } else { e.part }
+            let part = if i > 0 and items.at(i - 1).part == e.part { [] } else if e.part == none { none } else {
+              _teil-anzeige(e.part)
+            }
             if resolved-mode == "all" {
-              (part, e.description, _rubric-label-cell(e.label), if e.points != 0 { str(e.points) } else { "" }, sv)
+              (part, e.description, _rubric-label-cell(e.label), _punktzelle(e), sv)
             } else if resolved-mode == "label" {
               (part, e.description, _rubric-label-cell(e.label))
             } else {
-              (part, e.description, if e.points != 0 { str(e.points) } else { "" }, sv)
+              (part, e.description, _punktzelle(e), sv)
             }
           } else {
             if resolved-mode == "all" {
               (
                 table.cell(colspan: 2, align: left)[#e.description],
                 _rubric-label-cell(e.label),
-                if e.points != 0 { str(e.points) } else { "" },
+                _punktzelle(e),
                 sv,
               )
             } else if resolved-mode == "label" {
@@ -764,7 +802,7 @@
                 _rubric-label-cell(e.label),
               )
             } else {
-              (table.cell(colspan: 2, align: left)[#e.description], if e.points != 0 { str(e.points) } else { "" }, sv)
+              (table.cell(colspan: 2, align: left)[#e.description], _punktzelle(e), sv)
             }
           }
         })
@@ -772,13 +810,13 @@
       ..if resolved-mode == "all" {
         (
           table.cell(colspan: 3, align: left)[*#(labels.total_label)(label)*],
-          [*#task-points*],
+          [*#_summe-mit-bonus(task-points, items)*],
           score-sum-content,
         )
       } else if resolved-mode == "points" {
         (
           table.cell(colspan: 2, align: left)[*#(labels.total_label)(label)*],
-          [*#task-points*],
+          [*#_summe-mit-bonus(task-points, items)*],
           score-sum-content,
         )
       } else {
@@ -798,7 +836,7 @@
       ordered-keys.push(key)
       grouped.insert(key, 0)
     }
-    grouped.insert(key, grouped.at(key) + e.points)
+    grouped.insert(key, grouped.at(key) + _w(e))
   }
 
   for e in elective-expectations-state.get() {
@@ -807,11 +845,11 @@
       ordered-keys.push(key)
       grouped.insert(key, 0)
     }
-    grouped.insert(key, grouped.at(key) + e.points)
+    grouped.insert(key, grouped.at(key) + _w(e))
   }
 
   let additional = additional-expectations-state.get()
-  let additional-total = if additional.len() > 0 { additional.map(e => e.points).sum() } else { 0 }
+  let additional-total = if additional.len() > 0 { additional.map(_w).sum() } else { 0 }
   if additional-total != 0 {
     if not ("additional" in grouped) {
       ordered-keys.push("additional")
@@ -964,7 +1002,7 @@
     let group-label = if meta != none { meta.label } else { (labels.task_group)(group-id) }
     let tasks-in-group = group-expectations.map(e => str(e.task)).dedup()
     let min-order = group-expectations.map(e => e.order).fold(99999, (a, b) => calc.min(a, b))
-    let group-points = group-expectations.map(e => e.points).sum()
+    let group-points = group-expectations.map(_w).sum()
 
     let group-score-content = {
       if scores != none {
@@ -1000,7 +1038,7 @@
           stroke: 1pt,
           inset: 8pt,
           table.cell(colspan: 2)[*#(labels.total_label)(group-label)*],
-          [*#group-points*],
+          [*#_summe-mit-bonus(group-points, group-expectations)*],
           group-score-content,
         )
       }
@@ -1024,7 +1062,7 @@
     let tasks-in-group = group-expectations.map(e => str(e.task)).dedup()
 
     let sorted-points = tasks-in-group
-      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(e => e.points).sum())
+      .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(_w).sum())
       .sorted()
       .rev()
     let max-group-points = if sorted-points.len() >= counted-tasks {
@@ -1102,18 +1140,18 @@
             let row-score = _additional-row-score(scores, e)
             let sv = if row-score != none { str(row-score) } else { "" }
             if resolved-mode == "all" {
-              (e.description, _rubric-label-cell(e.label), if e.points != 0 { str(e.points) } else { "" }, sv)
+              (e.description, _rubric-label-cell(e.label), _punktzelle(e), sv)
             } else if resolved-mode == "label" {
               (e.description, _rubric-label-cell(e.label))
             } else {
-              (e.description, if e.points != 0 { str(e.points) } else { "" }, sv)
+              (e.description, _punktzelle(e), sv)
             }
           })
           .flatten(),
         ..if resolved-mode != "label" {
           (
             table.cell(align: left)[*#labels.total_additional_label*],
-            [*#additional.map(e => e.points).sum()*],
+            [*#_summe-mit-bonus(additional.map(_w).sum(), additional)*],
             {
               let total = _additional-total-score(scores, additional)
               if total != none { [*#total*] } else { [] }
@@ -1127,8 +1165,8 @@
   if resolved-mode != "label" {
     // -- Grand total -----------------------------------------------------------
 
-    let total = if expectations.len() > 0 { expectations.map(e => e.points).sum() } else { 0 }
-    let additional-total = if additional.len() > 0 { additional.map(e => e.points).sum() } else { 0 }
+    let total = if expectations.len() > 0 { expectations.map(_w).sum() } else { 0 }
+    let additional-total = if additional.len() > 0 { additional.map(_w).sum() } else { 0 }
 
     let elective-total = 0
     for group-id in elective-group-ids {
@@ -1141,7 +1179,7 @@
       let sorted-points = group-expectations
         .map(e => str(e.task))
         .dedup()
-        .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(e => e.points).sum())
+        .map(task-number => group-expectations.filter(e => str(e.task) == task-number).map(_w).sum())
         .sorted()
         .rev()
       elective-total = (
@@ -1158,7 +1196,7 @@
       stroke: 1pt,
       inset: 10pt,
       table.cell(colspan: 2)[*#labels.grand_total_label*],
-      [*#(total + elective-total + additional-total)*],
+      [*#_summe-mit-bonus(total + elective-total + additional-total, expectations + elective-expectations + additional)*],
       {
         if scores != none {
           let total-score = 0
@@ -1207,25 +1245,22 @@
   [#metadata(grade-config.scale) <assessio-grade-scale>]
   [#metadata(grade-config) <assessio-grade-config>]
 
+  // Both fields share one row of equal height, so their lines sit at the same
+  // height whether or not a grade is filled in.
+  let field(body) = box(
+    width: 100%,
+    height: 2em,
+    stroke: (bottom: 0.5pt),
+    inset: (bottom: 4pt),
+    align(left + bottom, body),
+  )
   v(1.5em)
   grid(
     columns: (1fr, 1fr),
     column-gutter: 2em,
-    [
-      *#labels.final_grade_label*
-      #v(0.3em)
-      #if grade != none [
-        #text(size: 14pt, weight: "bold")[#grade]
-      ] else [
-        #v(1em)
-        #box(width: 100%, stroke: (bottom: 0.5pt), inset: (bottom: 4pt))[#h(1fr)]
-      ]
-    ],
-    [
-      *#labels.guardian_signature_label*
-      #v(1em)
-      #box(width: 100%, stroke: (bottom: 0.5pt), inset: (bottom: 4pt))[#h(1fr)]
-    ],
+    row-gutter: 0.3em,
+    strong(labels.final_grade_label), strong(labels.guardian_signature_label),
+    field(if grade != none { text(size: 14pt, weight: "bold", grade) }), field([]),
   )
 }
 
@@ -1248,7 +1283,7 @@
 
     // Dynamic entries — requires context
     [#metadata((
-      max_points: _query-score-entries().map(e => e.points).sum(),
+      max_points: _query-score-entries().map(_w).sum(),
       entries: _query-score-entries(),
     )) <assessio-scores>]
   }
@@ -1373,7 +1408,8 @@
 /// `(name: str, scores: dictionary, grade: str or none)`; score keys are the
 /// per-expectation keys from <assessio-manifest> ("2a.3", "elective_3.1",
 /// "additional").
-#let render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false) = {
+/// With duplex enabled, pad odd multi-page rubrics to an even page count.
+#let render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false, duplex: false) = {
   set-assessio-render-suppressed(suppressed: false)
   _mark-rubric-start()
   context {
@@ -1381,6 +1417,7 @@
     let cfg = _resolve-render-config(grading-system, scale)
     for (i, student) in students.enumerate() {
       if i > 0 { pagebreak() }
+      if duplex { [#metadata(i) <assessio-student-start>] }
       let name = student.at("name", default: "")
       let scores = student.at("scores", default: (:))
       let grade = student.at("grade", default: none)
@@ -1388,12 +1425,27 @@
       show-rubric(student-name: name, scores: scores, mode: mode, split-parts: split-parts)
       _show-grade-table-impl(cfg.grading_system, cfg.scale, "vertical")
       show-final-grade-signature(student-name: name, grade: grade)
+      if duplex {
+        // Query both endpoints from the same layout pass. Earlier padding
+        // shifts both equally, even when the exam pages are later stripped.
+        [#metadata(i) <assessio-student-end>]
+        context {
+          let starts = query(selector(<assessio-student-start>).before(here()))
+          let ends = query(selector(<assessio-student-end>).before(here()))
+          if starts.len() > 0 and ends.len() > 0 {
+            let pages = ends.last().location().page() - starts.last().location().page() + 1
+            if pages > 1 and calc.odd(pages) { pagebreak(); box() }
+          }
+        }
+      }
     }
   }
 }
 
 // -- Load students ------------------------------------------------------------
 
+// `csv-file` is a path (resolved relative to this package!) or the file's bytes,
+// e.g. `read("students.tsv", encoding: none)` from your own document.
 #let load-students(csv-file) = {
   let content = csv(csv-file, delimiter: "\t")
   let students = ()

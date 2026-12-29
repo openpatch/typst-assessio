@@ -1185,7 +1185,7 @@ def parse_ods_students(ods_file: Path, typst_file: Path) -> List[StudentScore]:
 def create_temp_students_tsv(students_data: List[StudentScore], base_dir: Path) -> Path:
     """Creates a temporary TSV file with student names."""
 
-    temp_csv_path = base_dir / ".students_tmp.tsv"
+    temp_csv_path = base_dir / ".assessio_students_tmp.tsv"
 
     with open(temp_csv_path, "w", encoding="utf-8") as handle:
         handle.write("last_name\tfirst_name\tclass\n")
@@ -1205,7 +1205,7 @@ def create_temp_students_tsv(students_data: List[StudentScore], base_dir: Path) 
 def create_temp_scores_json(students_data: List[StudentScore], base_dir: Path) -> Path:
     """Creates a temporary JSON file with student scores."""
 
-    temp_scores_path = base_dir / ".scores_tmp.json"
+    temp_scores_path = base_dir / ".assessio_scores_tmp.json"
 
     scores_dict: Dict[str, Dict[str, Any]] = {}
     for student in students_data:
@@ -1287,8 +1287,9 @@ def create_apply_wrapper(
 ) -> None:
     """Creates a temporary wrapper that suppresses master renders and appends batch rubrics."""
 
-    # Use paths relative to assessio package directory
-    # Since the files are now in the assessio package dir, we can use just the filename
+    # The temporary files sit next to the wrapper. The wrapper reads them itself and
+    # passes the bytes to assessio, so nothing is written into the package directory
+    # (which is read-only or absent for a package installed from Typst Universe).
     students_arg = students_tsv.name
     scores_arg = scores_path.name
 
@@ -1298,7 +1299,7 @@ def create_apply_wrapper(
         f"#set text(lang: {to_typst_literal(document_lang)})",
         "",
         "#generate-with-all-rubrics(",
-        f"  {to_typst_literal(students_arg)},",
+        f"  read({to_typst_literal(students_arg)}, encoding: none),",
         "  {",
         f"    include {to_typst_literal(typst_file.name)}",
         "  },",
@@ -1310,7 +1311,7 @@ def create_apply_wrapper(
 
     wrapper_lines.extend(
         [
-            f"  scores-file: {to_typst_literal(scores_arg)},",
+            f"  scores-file: read({to_typst_literal(scores_arg)}, encoding: none),",
             ")",
             "",
         ]
@@ -1779,12 +1780,10 @@ def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optiona
         students_data = parse_ods_students(ods_path, typst_path)
         grade_config = query_typst(typst_path, QUERY_GRADE_CONFIG_LABEL)
         
-        # Get the assessio package directory
-        assessio_pkg_dir = Path("~/.local/share/typst/packages/local/assessio/0.1.0").expanduser().resolve()
-        
-        # Create temporary files in the assessio package directory
-        temp_csv_path = create_temp_students_tsv(students_data, assessio_pkg_dir)
-        temp_scores_path = create_temp_scores_json(students_data, assessio_pkg_dir)
+        # Temporary files next to the Typst file (inside the compile root)
+        temp_dir = typst_path.parent
+        temp_csv_path = create_temp_students_tsv(students_data, temp_dir)
+        temp_scores_path = create_temp_scores_json(students_data, temp_dir)
         
         with open(typst_path, "r", encoding="utf-8") as handle:
             typst_content = handle.read()
@@ -1811,7 +1810,10 @@ def apply(typst_file: Optional[str], grading_ods: Optional[str], output: Optiona
             str(temp_typst_path.resolve()),
             str(output_path),
         ]
-        run_command(compile_cmd, "Compilation failed")
+        try:
+            run_command(compile_cmd, "Compilation failed")
+        finally:
+            cleanup_temp_files(temp_csv_path, temp_scores_path, temp_typst_path)
         
         summary = {
             "output_file": output_path,

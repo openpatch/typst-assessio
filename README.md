@@ -154,6 +154,7 @@ The most important translation keys are:
 - `alternative_expectation`
 - `points_suffix`
 - `points_suffix_singular` (used by `show-points` when a task or part is worth exactly 1 point)
+- `bonus_suffix`, `bonus_suffix_singular` (bonus points in `show-points`)
 - `criterion_header`
 - `points_header`
 - `score_header`
@@ -226,6 +227,15 @@ Descriptions are passed as trailing content arguments:
 #additional-expectation(points: 1, [Uses clear notation.])
 ```
 
+Bonus points are reachable but do not raise the maximum: pass `bonus: true`.
+The rubric shows them as `+2`, totals as `42 (+10)`, and `show-points` as
+"(4 Punkte, +2 Bonuspunkte)". Grade cutoffs use the maximum without bonus points,
+so a student's score may exceed it.
+
+```typst
+#expectation(points: 2, bonus: true, [Solves the extra question.])
+```
+
 ### Solutions
 
 `solution` records a model solution for the task or subtask it sits in. Like an
@@ -292,11 +302,11 @@ Notes:
 
 | Function | Purpose |
 | --- | --- |
-| `expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, description)` | Add a rubric row for a regular task. |
+| `expectation(task: auto, part: auto, group: auto, points: 0, label: none, id: none, bonus: false, description)` | Add a rubric row for a regular task. |
 | `alternative-expectation(group: none, task: none)` | Add a zero-point row for an alternative correct solution. |
-| `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, description)` | Add a rubric row for an elective task. |
+| `elective-expectation(group: auto, task: auto, part: auto, points: 0, label: none, id: none, bonus: false, description)` | Add a rubric row for an elective task. |
 | `elective-alternative-expectation(group: none, task: none)` | Add an alternative-solution row for elective tasks. |
-| `additional-expectation(points: 0, label: none, id: none, description)` | Add a rubric row outside any task. |
+| `additional-expectation(points: 0, label: none, id: none, bonus: false, description)` | Add a rubric row outside any task. |
 | `solution(task: auto, part: auto, group: auto, body)` | Record a model solution for the current task or subtask; renders nothing in place. |
 | `show-points(group: none, task: none, part: none)` | Show a point summary for matching regular expectations. |
 | `elective-show-points(group: none, task: none, part: none)` | Show a point summary for matching elective expectations. |
@@ -347,6 +357,20 @@ Notes:
 1. a tab-separated student file,
 2. Typst content that defines the assessment,
 3. optionally, a JSON file with per-student scores and grades.
+
+Pass the files as bytes read by **your** document. A plain path string is resolved relative to
+the assessio package, not to your project, and is not found once assessio is installed from
+Typst Universe:
+
+```typst
+#import "@preview/assessio:0.1.0": generate-with-all-rubrics
+
+#generate-with-all-rubrics(
+  read("students.tsv", encoding: none),
+  { include "exam.typ" },
+  scores-file: read("scores.json", encoding: none),
+)
+```
 
 If you already rendered or included the assessment content elsewhere in the same document and only want the student-specific rubric pages, use `generate-rubrics-from-state(...)` instead.
 
@@ -471,7 +495,7 @@ Only `last_name` and `first_name` are required. A third column is read as `class
 
 ## Score file format for batch generation
 
-`generate-with-all-rubrics(..., scores-file: "scores.json")` expects a JSON object keyed by `"Last name, First name"`.
+`generate-with-all-rubrics(..., scores-file: read("scores.json", encoding: none))` expects a JSON object keyed by `"Last name, First name"`.
 
 Example:
 
@@ -532,7 +556,13 @@ plain-text `description`, `label`, `id`), `additional`, `task_groups`,
 | Function | Purpose |
 | --- | --- |
 | `render-blank-rubric(grading-system: auto, scale: auto, mode: "points", split-parts: false)` | Unfilled rubric followed by the grade table. |
-| `render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false)` | One filled rubric per student: `(name: str, scores: dictionary, grade: str or none)`. |
+| `render-student-rubrics(students, grading-system: auto, scale: auto, mode: "points", split-parts: false, duplex: false)` | One filled rubric per student: `(name: str, scores: dictionary, grade: str or none)`. |
+
+Use `duplex: true` to append a blank page to each odd-length rubric longer
+than one page, including the last. Print single-page rubrics single-sided.
+For classi exams that re-export assessio through a template, add
+`#let render-student-rubrics = render-student-rubrics.with(duplex: true)`
+to the exam to enable this for the combined PDF.
 
 Both start on a new page and mark it with `<assessio-rubric-start>`. A tool writes
 a small wrapper next to the exam, includes the exam with rendering suppressed, and

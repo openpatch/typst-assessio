@@ -4,7 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `show-final-grade-signature`: the lines under „Endnote“ and „Unterschrift“ now sit at
+  the same height (the grade field had an extra `v(0.3em)`). With a filled-in grade the
+  grade stands on the line.
+- The CLI no longer writes temporary files into the installed package directory (which
+  does not exist or is read-only for a package from Typst Universe). It writes them next
+  to the Typst file, passes them as bytes and removes them afterwards.
+- `load-students`, `generate-rubrics-from-state` and `generate-with-all-rubrics` accept
+  the files as bytes (`read("students.tsv", encoding: none)`); a path string is resolved
+  relative to the package, not to the project.
+
+- Nested subtasks (`subtask(1)` inside `subtask("b")`) no longer need one extra layout
+  pass per level: part paths are built with functional state updates. Documents with
+  nested subtasks inside a hidden layout (e.g. a separate Modelllösung) converged
+  only partially and warned "document did not converge".
+- Nested parts are shown as "b) (1)" in `show-solution`, "b (1)" in the rubric and
+  "Teilaufgabe b) (1)" in split rubric tables instead of "b.1". Score keys are unchanged.
+  The task heading in `show-solution` stays with its first solution instead of ending a
+  page alone.
+
 ### Added
+
+- `bonus: true` on `expectation`, `elective-expectation` and `additional-expectation`:
+  the points are reachable but excluded from every maximum (task totals, grand total,
+  grade cutoffs, manifest `max_points`). The rubric shows `+2` and totals like
+  `42 (+10)`; `show-points` adds "+2 Bonuspunkte". The manifest marks entries with
+  `bonus`. New translation keys `bonus_suffix`, `bonus_suffix_singular`.
 
 - `<assessio-manifest>` metadata: a single machine-readable description of the
   assessment (expectations with score keys and plain-text descriptions, groups,

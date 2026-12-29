@@ -24,12 +24,14 @@ cat >"$wrapper" <<'EOF'
 #import "../../lib.typ": set-assessio-render-suppressed, render-student-rubrics, render-blank-rubric
 #let data = json(bytes(sys.inputs.at("assessio-data")))
 #set text(lang: data.lang)
+#set page(height: int(sys.inputs.at("height", default: "297")) * 1mm, margin: 10mm) if "height" in sys.inputs
 #set-assessio-render-suppressed()
 #include "manifest.typ"
 #if data.mode == "blank" {
   render-blank-rubric(grading-system: data.grading_system, scale: data.scale)
 } else {
-  render-student-rubrics(data.students, grading-system: data.grading_system, scale: data.scale)
+  render-student-rubrics(data.students, grading-system: data.grading_system, scale: data.scale,
+    duplex: "duplex" in sys.inputs)
 }
 EOF
 
@@ -42,6 +44,15 @@ typst compile --root "$repo_root" --no-pdf-tags --pages "$start_page-" --input "
 typst compile --root "$repo_root" "$fixture" "$tmp_dir/task-sheet.pdf"
 pdftotext -layout "$tmp_dir/students.pdf" "$tmp_dir/students.txt"
 pdftotext -layout "$tmp_dir/blank.pdf" "$tmp_dir/blank.txt"
+
+# The fixture starts on physical page 2. Check padding relative to the
+# exported PDF, including the last student.
+for height in 150 297 450; do
+  typst compile --root "$repo_root" --no-pdf-tags --pages "$start_page-" \
+    --input "assessio-data=$students_data" --input duplex=true --input "height=$height" \
+    "$wrapper" "$tmp_dir/duplex.pdf"
+  pdftotext -layout "$tmp_dir/duplex.pdf" "$tmp_dir/duplex-$height.txt"
+done
 
 MANIFEST="$manifest" \
 MANIFEST_COUNT="$manifest_count" \
@@ -77,7 +88,7 @@ assert m["expectations"][1]["description"] == '"Lösung" angegeben, 1/2 geprüft
 assert m["expectations"][3]["part"] == "a", m["expectations"][3]
 
 assert m["additional"] == [
-    {"id": None, "key": "additional.1", "points": 1, "description": "Darstellung", "label": None, "idx": 1}
+    {"id": None, "key": "additional.1", "points": 1, "bonus": False, "description": "Darstellung", "label": None, "idx": 1}
 ], m["additional"]
 assert m["task_groups"] == [{"id": "A", "label": "Algebra"}], m["task_groups"]
 assert m["elective_groups"] == [{"id": "W", "label": "Wahlteil", "counted_tasks": 1}], m["elective_groups"]
@@ -95,6 +106,13 @@ for cfg in json.loads(os.environ["GRADE_CONFIG"]):
     assert cfg == {"grading_system": "grades", "scale": custom}, cfg
 
 assert os.environ["START_PAGE"] == "2", os.environ["START_PAGE"]
+
+for height, count in [(150, 4), (297, 2), (450, 1)]:
+    path = Path(os.environ["STUDENTS_TEXT"]).with_name(f"duplex-{height}.txt")
+    sheets = path.read_text(encoding="utf-8").split("\f")[:-1]
+    assert len(sheets) == 2 * count, (height, len(sheets))
+    assert "Anna A" in sheets[0] and "Ben B" in sheets[count]
+    assert [i for i, page in enumerate(sheets) if not page.strip()] == ([3, 7] if count == 4 else [])
 
 students = Path(os.environ["STUDENTS_TEXT"]).read_text(encoding="utf-8")
 pages = students.split("\f")

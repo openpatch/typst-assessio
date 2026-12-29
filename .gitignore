@@ -1,0 +1,7 @@
+.*
+!.github/
+!.gitignore
+*.pdf
+__pycache__
+dist
+assessio-cli

@@ -116,6 +116,14 @@
     en: "pt.",
     de: "Punkt",
   ),
+  bonus_suffix: (
+    en: "bonus pts.",
+    de: "Bonuspunkte",
+  ),
+  bonus_suffix_singular: (
+    en: "bonus pt.",
+    de: "Bonuspunkt",
+  ),
   criterion_header: (
     en: "Criterion: The student ...",
     de: "Anforderung: Der Prüfling ...",
@@ -238,6 +246,8 @@
     alternative_expectation: _resolve-i18n(map.alternative_expectation, lang, region),
     points_suffix: _resolve-i18n(map.points_suffix, lang, region),
     points_suffix_singular: _resolve-i18n(map.points_suffix_singular, lang, region),
+    bonus_suffix: _resolve-i18n(map.bonus_suffix, lang, region),
+    bonus_suffix_singular: _resolve-i18n(map.bonus_suffix_singular, lang, region),
     criterion_header: _resolve-i18n(map.criterion_header, lang, region),
     points_header: _resolve-i18n(map.points_header, lang, region),
     score_header: _resolve-i18n(map.score_header, lang, region),

@@ -1,25 +1,35 @@
 [package]
 name = "assessio"
 version = "0.1.0"
+compiler = "0.14.0"
 entrypoint = "lib.typ"
 authors = ["Mike Barkmin <mike@barkmin.eu>"]
 license = "MIT"
-description = "A library for creating and grading assessments in Typst."
+description = "Write exams with rubrics, grade scales and model solutions"
 repository = "https://github.com/openpatch/typst-assessio"
+keywords = [
+  "exam",
+  "assessment",
+  "rubric",
+  "grading",
+  "grade scale",
+  "model solution",
+  "school",
+  "teacher",
+  "Klassenarbeit",
+  "Erwartungshorizont",
+]
+categories = ["components", "utility"]
+disciplines = ["education"]
 exclude = [
   "scripts",
-  "scripts/**",
   "tests",
-  "tests/**",
   "extra",
-  "extra/**",
   "examples",
-  "examples/**",
   "docs",
-  "docs/**",
   ".github",
-  ".github/**",
   ".gitignore",
+  ".*_tmp.*",
+  "manual.typ",
   "*.pdf",
-  "**/*.pdf"
 ]
